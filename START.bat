@@ -37,6 +37,12 @@ set "LOCK_OLD="
 if exist ".npm-lock-hash" set /p LOCK_OLD=<".npm-lock-hash"
 
 if not exist "node_modules" goto :npm_install
+REM Sejak node_modules berhenti di-track git, foldernya bisa ada tetapi isinya
+REM terhapus saat pull. Cek beberapa paket inti supaya tidak start dengan dependency bolong.
+if not exist "node_modules\express\package.json" goto :npm_install
+if not exist "node_modules\serialport\package.json" goto :npm_install
+if not exist "node_modules\qrcode\package.json" goto :npm_install
+if not exist "node_modules\cors\package.json" goto :npm_install
 if /I "%LOCK_NOW%"=="%LOCK_OLD%" goto :npm_skip
 
 :npm_install
