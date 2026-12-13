@@ -359,7 +359,8 @@ app.listen(PORT, async () => {
    - Tekan 'usb' + Enter = List port printer USB
    - Tekan 'com' + Enter = List port COM/serial
    - Tekan 'x' + Enter = Exit Server
-   - Tekan 's' + Enter = Test Suara / TTS
+   - Tekan 's' + Enter = Test Suara (pilih metode & nominal)
+   - Ketik 's qris 125000' = uji suara langsung tanpa tanya-jawab
    - Tekan 'h' + Enter = Help
 
 ✨ Printer Ready!
@@ -377,10 +378,78 @@ app.listen(PORT, async () => {
   });
 
   // Listen untuk keyboard input
+  // --- Uji suara interaktif: tekan 's' lalu jawab metode & nominal ---
+  let ttsPrompt = null; // { tahap: "metode" | "nominal", metode: "QRIS" | "BCA" }
+
+  const METODE_SAH = { qris: "QRIS", bca: "BCA", tunai: "tunai", transfer: "transfer" };
+
+  function tanyaMetode() {
+    ttsPrompt = { tahap: "metode", metode: null };
+    rl.question("\n🔊 Metode [QRIS/BCA] (Enter = QRIS): ", (jawab) => {
+      const m = jawab.trim().toLowerCase();
+      ttsPrompt.metode = METODE_SAH[m] || "QRIS";
+      if (m && !METODE_SAH[m]) {
+        console.log(`   metode "${jawab.trim()}" tidak dikenal, dipakai QRIS.`);
+      }
+      tanyaNominal();
+    });
+  }
+
+  function tanyaNominal() {
+    if (!ttsPrompt) return;
+    ttsPrompt.tahap = "nominal";
+    rl.question("🔊 Nominal (mis. 125000, Enter = 125000): ", (jawab) => {
+      const bersih = jawab.replace(/[^0-9]/g, "");
+      const total = bersih ? parseInt(bersih, 10) : 125000;
+      const metode = ttsPrompt ? ttsPrompt.metode : "QRIS";
+      ttsPrompt = null;
+
+      if (!tts.piperReady()) {
+        console.log("\n⚠️  Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
+        return;
+      }
+
+      const kalimat = tts.buildPaymentSpeech({ total, metode });
+      console.log(`\n🔊 Mengucapkan: ${kalimat}`);
+      tts
+        .speakPayment({ total, metode })
+        .then((h) => console.log(`✅ Suara selesai (${h.total_ms} ms).\n`))
+        .catch((e) => console.error("❌ Gagal memutar suara:", e.message, "\n"));
+    });
+  }
+
+  /** Format singkat: "s qris 125000" — langsung tanpa tanya-jawab. */
+  function ujiSuaraSekaliJalan(argumen) {
+    const bagian = argumen.split(/\s+/).filter(Boolean);
+    const metode = METODE_SAH[(bagian[0] || "").toLowerCase()] || "QRIS";
+    const angka = (bagian[1] || "").replace(/[^0-9]/g, "");
+    const total = angka ? parseInt(angka, 10) : 125000;
+
+    if (!tts.piperReady()) {
+      console.log("\n⚠️  Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
+      return;
+    }
+    console.log(`\n🔊 ${tts.buildPaymentSpeech({ total, metode })}`);
+    tts
+      .speakPayment({ total, metode })
+      .then((h) => console.log(`✅ Suara selesai (${h.total_ms} ms).\n`))
+      .catch((e) => console.error("❌ Gagal memutar suara:", e.message, "\n"));
+  }
+
   rl.on("line", async (input) => {
     const key = input.trim().toLowerCase();
 
-    if (key === "t") {
+    // Saat sesi tanya-jawab uji suara aktif, baris ini milik rl.question.
+    if (ttsPrompt) return;
+
+    if (key === "s" || key.startsWith("s ")) {
+      const arg = input.trim().slice(1).trim();
+      if (arg) {
+        ujiSuaraSekaliJalan(arg);
+      } else {
+        tanyaMetode();
+      }
+    } else if (key === "t") {
       // Test Print
       console.log("\n🖨️  Test Print...");
       try {
@@ -470,18 +539,12 @@ app.listen(PORT, async () => {
       console.log("\n👋 Server shutting down...");
       rl.close();
       process.exit(0);
-    } else if (key === "s") {
-      // Test TTS: ucapkan contoh pembayaran
-      tts
-        .speakPayment({ total: 125000, metode: "tunai" })
-        .then((h) => console.log(`\n🔊 TTS selesai (${h.total_ms} ms): ${h.text}\n`))
-        .catch((e) => console.error("\n❌ TTS gagal:", e.message, "\n"));
     } else if (key === "h") {
       // Help
       console.log(`
 ⌨️  Keyboard Shortcuts:
    t = Test Print (text)
-   s = Test Suara / TTS (contoh pembayaran)
+   s = Test Suara (pilih metode & nominal)
    q = Test QR Print (akan tanya panjang karakter, max 300)
    usb = List port printer USB (Get-PrinterPort)
    com = List port COM/serial (Win32_SerialPort)
