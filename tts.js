@@ -207,9 +207,30 @@ function moduleOk() {
   return cekModulCache.ok;
 }
 
+function invalidasiCekModul() {
+  cekModulCache = { at: 0, ok: null };
+}
+
 function piperReady() {
   const engineOk = piperPortable() ? moduleOk() : fs.existsSync(PIPER_EXE);
   return engineOk && fs.existsSync(PIPER_MODEL);
+}
+
+// Cek ulang tanpa memakai cache: dipakai tepat setelah pemasangan selesai,
+// karena hasil "rusak" beberapa detik sebelumnya masih tersimpan.
+function piperReadyFresh() {
+  invalidasiCekModul();
+  const engineOk = piperPortable() ? moduleOk() : fs.existsSync(PIPER_EXE);
+  return engineOk && fs.existsSync(PIPER_MODEL);
+}
+
+// Rincian apa yang kurang, supaya pesan gagal tidak menyesatkan.
+function diagnosaPiper() {
+  const kurang = [];
+  if (!piperPortable() && !fs.existsSync(PIPER_EXE)) kurang.push("python/piper.exe tidak ada");
+  if (piperPortable() && !moduleOk()) kurang.push("modul piper_tts tidak bisa diimpor");
+  if (!fs.existsSync(PIPER_MODEL)) kurang.push("model suara .onnx tidak ada");
+  return kurang.length ? kurang.join(", ") : "semua komponen ada";
 }
 
 // Pindahkan folder piper yang rusak (bukan dihapus) supaya bisa diperiksa,
@@ -220,6 +241,7 @@ function singkirkanPiperRusak() {
   const tujuan = path.join(ROOT, `piper.rusak-${Date.now()}`);
   try {
     fs.renameSync(dir, tujuan);
+    invalidasiCekModul();
     console.log(`⚠️  Folder piper tidak lengkap, dipindah ke ${path.basename(tujuan)}`);
     return tujuan;
   } catch (e) {
@@ -280,13 +302,14 @@ function ensureReady() {
     });
     p.on("close", (code) => {
       setupState.finished_at = new Date().toISOString();
-      if (code === 0 && piperReady()) {
+      if (code === 0 && piperReadyFresh()) {
         setupState.state = "ready";
         console.log("✅ TTS siap dipakai.");
         resolve(true);
       } else {
+        const rinci = diagnosaPiper();
         setupState.state = "failed";
-        setupState.error = `setup keluar dengan kode ${code}`;
+        setupState.error = `setup keluar dengan kode ${code} (${rinci})`;
         console.warn("⚠️  TTS gagal dipasang:", setupState.error);
         resolve(false);
       }
@@ -300,6 +323,7 @@ function ensureReady() {
  */
 async function repair() {
   singkirkanPiperRusak();
+  invalidasiCekModul();
   setupState.state = "idle";
   return ensureReady();
 }
@@ -472,5 +496,6 @@ module.exports = {
   status,
   ensureReady,
   piperReady,
+  piperReadyFresh,
   repair,
 };
