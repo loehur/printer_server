@@ -3,12 +3,20 @@
  *
  * Engine : Piper (rhasspy/piper) — MIT, jalan di CPU, tanpa internet.
  * Model  : id_ID-news_tts-medium (suara perempuan, 22.05 kHz) — MIT.
+ * DSP    : tts_dsp.py (numpy) — pitch +20%, bass dipotong, treble dinaikkan.
  * Player : Windows Media.SoundPlayer (WAV 16-bit PCM) lewat PowerShell.
  *
  * Pemakaian:
  *   const tts = require("./tts");
- *   await tts.speak("Pembayaran telah diterima.");
- *   await tts.speakPayment({ total: 125000, metode: "tunai" });
+ *   await tts.speak("Diterima QRIS seratus dua puluh lima ribu rupiah.");
+ *   await tts.speakPayment({ total: 125000, metode: "QRIS" });
+ *
+ * Setelan lewat environment (opsional):
+ *   TTS_LENGTH_SCALE  kecepatan Piper, default 0.76 (makin kecil makin cepat)
+ *   TTS_STYLE         ceria | robot_ring | robot_soft | robot_crush (default ceria)
+ *   TTS_PITCH         faktor pitch, default 1.20
+ *   TTS_SAY_QRIS      cara ucap QRIS, default "QRIS" (alternatif: "kris")
+ *   TTS_SAY_BCA       cara ucap BCA, default "BCA" (alternatif: "be se a")
  *
  * Catatan: satu antrean (queue) supaya dua notifikasi tidak tumpang tindih.
  */
@@ -23,8 +31,23 @@ const PIPER_EXE = path.join(ROOT, "piper", ".venv", "Scripts", "piper.exe");
 const PIPER_MODEL = path.join(ROOT, "piper", "id_ID-news_tts-medium.onnx");
 const TMP_DIR = path.join(os.tmpdir(), "printer-server-tts");
 
-// 1.0 = kecepatan normal; >1 lebih lambat, <1 lebih cepat.
-const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 1.0);
+const PYTHON_EXE = path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
+const DSP_SCRIPT = path.join(ROOT, "tts_dsp.py");
+
+// 1.0 = kecepatan normal; 0.76 = noticeably lebih cepat.
+const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 0.76);
+// Gaya suara: ceria (pitch +20% & EQ), atau varian robot.
+const STYLE = String(process.env.TTS_STYLE || "ceria").trim();
+const PITCH = Number(process.env.TTS_PITCH || 1.2);
+// Cara ucap nama metode (model tidak selalu benar membaca singkatan).
+const LABEL = {
+  qris: process.env.TTS_SAY_QRIS || "QRIS",
+  bca: process.env.TTS_SAY_BCA || "BCA",
+  tunai: "tunai",
+  cash: "tunai",
+  transfer: "transfer",
+  debit: "debit",
+};
 
 const SATUAN = [
   "nol", "satu", "dua", "tiga", "empat", "lima",
@@ -76,23 +99,19 @@ function rupiah(nilai) {
 function buildPaymentSpeech({ total, metode, nama, cabang, kembalian } = {}) {
   const bagian = [];
 
-  const metodeKata = String(metode || "")
-    .toLowerCase()
-    .replace("cash", "tunai")
-    .replace("transfer", "transfer")
-    .replace("qris", "qris")
-    .replace("debit", "debit")
-    .replace("deposit", "saldo deposit");
+  // Nama metode diucapkan sesuai peta LABEL (mis. "kris" untuk QRIS).
+  const kunci = String(metode || "").trim().toLowerCase();
+  const metodeKata = LABEL[kunci] || String(metode || "").trim();
 
   // Dibuat pendek: makin pendek kalimat, makin cepat kasir mendengar konfirmasinya.
   if (total !== undefined && total !== null && total !== "") {
-    let kalimat = `Pembayaran ${metodeKata ? `${metodeKata} ` : ""}${rupiah(total)} diterima`;
+    let kalimat = `Diterima ${metodeKata ? `${metodeKata} ` : ""}${rupiah(total)}`;
     if (kembalian !== undefined && Number(kembalian) > 0) {
       kalimat += `, kembalian ${rupiah(kembalian)}`;
     }
     bagian.push(kalimat);
   } else {
-    bagian.push("Pembayaran telah diterima");
+    bagian.push("Diterima pembayaran");
   }
 
   if (ada(nama)) bagian.push(`Terima kasih ${nama}`);
@@ -142,6 +161,22 @@ function synthesize(teks, file) {
   });
 }
 
+/** Olah WAV: pitch + EQ (+ efek robot) lewat tts_dsp.py. */
+function shape(src, dst) {
+  return new Promise((resolve, reject) => {
+    const args = [DSP_SCRIPT, "--in", src, "--out", dst, "--style", STYLE, "--pitch", String(PITCH)];
+    const p = spawn(PYTHON_EXE, args, { windowsHide: true });
+    let stderr = "";
+    p.stderr.on("data", (d) => { stderr += d.toString(); });
+    p.stdout.on("data", () => {});
+    p.on("error", (err) => reject(new Error(`DSP tidak bisa dijalankan: ${err.message}`)));
+    p.on("close", (code) => {
+      if (code === 0 && fs.existsSync(dst) && fs.statSync(dst).size > 44) resolve();
+      else reject(new Error(`DSP gagal (exit ${code}): ${stderr.trim().slice(-200)}`));
+    });
+  });
+}
+
 /** Putar WAV sampai selesai (blocking sesuai durasi audio). */
 function play(file) {
   return new Promise((resolve, reject) => {
@@ -166,23 +201,30 @@ async function doSpeak(teks) {
   if (!bersih) throw new Error("Teks kosong");
 
   ensureTmp();
-  const file = path.join(TMP_DIR, `tts-${Date.now()}-${Math.round(Math.random() * 1e6)}.wav`);
+  const stamp = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+  const file = path.join(TMP_DIR, `tts-${stamp}.wav`);
+  const shaped = path.join(TMP_DIR, `tts-${stamp}-${STYLE}.wav`);
   const mulai = Date.now();
 
   try {
     await synthesize(bersih, file);
     const selesaiSynth = Date.now();
-    await play(file);
+    await shape(file, shaped);
+    const selesaiDsp = Date.now();
+    await play(shaped);
     lastResult = {
       text: bersih,
-      file,
+      file: shaped,
+      style: STYLE,
       synth_ms: selesaiSynth - mulai,
+      dsp_ms: selesaiDsp - selesaiSynth,
       total_ms: Date.now() - mulai,
       at: new Date().toISOString(),
     };
     return lastResult;
   } finally {
     try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch (_) {}
+    try { if (fs.existsSync(shaped)) fs.unlinkSync(shaped); } catch (_) {}
   }
 }
 
@@ -205,6 +247,9 @@ function status() {
     piper: PIPER_EXE,
     model_path: PIPER_MODEL,
     length_scale: LENGTH_SCALE,
+    style: STYLE,
+    pitch: PITCH,
+    label: LABEL,
     last: lastResult,
   };
 }
