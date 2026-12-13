@@ -11,6 +11,7 @@
 #   -Level   kalau -Mute 0: target relatif volume sesi lain (0.30 = 30%)
 #   -DownMs  durasi fade turun (default 220 ms)
 #   -UpMs    durasi fade naik kembali (default 1500 ms)
+#   -PreMs   jeda setelah audio lain dimatikan, sebelum notifikasi diputar (default 1000 ms)
 #   -LogFile opsional: catat jejak (untuk uji/diagnosa)
 
 param(
@@ -20,6 +21,7 @@ param(
     [double]$Level = 0.30,
     [int]$DownMs = 220,
     [int]$UpMs = 1500,
+    [int]$PreMs = 1000,
     [string]$LogFile = ""
 )
 
@@ -273,6 +275,11 @@ if ($Duck -eq 1) {
         Tulis-Log ("ducking gagal: " + $_.Exception.Message)
         $duckAktif = $false
     }
+}
+
+if ($duckAktif -and $PreMs -gt 0) {
+    Tulis-Log ("jeda {0} ms sebelum notifikasi" -f $PreMs)
+    Start-Sleep -Milliseconds $PreMs
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()

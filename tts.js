@@ -72,6 +72,8 @@ const DUCK_MUTE = String(process.env.TTS_DUCK_MUTE || "1") !== "0";
 const DUCK_LEVEL = Number(process.env.TTS_DUCK_LEVEL || 0.30);
 const DUCK_DOWN_MS = Number(process.env.TTS_DUCK_DOWN_MS || 220);
 const DUCK_UP_MS = Number(process.env.TTS_DUCK_UP_MS || 1500);
+// Jeda setelah audio lain dimatikan, sebelum notifikasi diputar (ms).
+const DUCK_PRE_MS = Number(process.env.TTS_DUCK_PRE_MS || 1000);
 const DUCK_LOG = process.env.TTS_DUCK_LOG || "";
 const PLAY_SCRIPT = path.join(ROOT, "tts_play.ps1");
 // Piper harus bicara lebih lambat sebesar faktor pitch, karena DSP hanya
@@ -317,6 +319,7 @@ function play(file) {
           "-Level", String(DUCK_LEVEL),
           "-DownMs", String(DUCK_DOWN_MS),
           "-UpMs", String(DUCK_UP_MS),
+          "-PreMs", String(DUCK_PRE_MS),
         ]
       : ["-NoProfile", "-Command", `(New-Object Media.SoundPlayer '${file.replace(/'/g, "''")}').PlaySync()`];
     if (pakaiSkrip && DUCK_LOG) args.push("-LogFile", DUCK_LOG);
@@ -405,6 +408,7 @@ function status() {
     duck_level: DUCK_LEVEL,
     duck_down_ms: DUCK_DOWN_MS,
     duck_up_ms: DUCK_UP_MS,
+    duck_pre_ms: DUCK_PRE_MS,
     label: LABEL,
     last: lastResult,
   };
