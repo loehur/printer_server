@@ -27,12 +27,21 @@ const os = require("os");
 const path = require("path");
 
 const ROOT = __dirname;
+// Dua bentuk pemasangan yang didukung:
+//  - portable: piper/python.exe  (paket python embed + model, tanpa install apa pun)
+//  - venv    : piper/.venv/Scripts/piper.exe  (hasil pip install piper-tts)
+// Portable diutamakan karena tidak butuh Python terpasang di PC kasir.
+const PORTABLE_PY = process.env.TTS_PORTABLE_PY || path.join(ROOT, "piper", "python.exe");
 const PIPER_EXE = process.env.TTS_PIPER_EXE || path.join(ROOT, "piper", ".venv", "Scripts", "piper.exe");
 const PIPER_MODEL = process.env.TTS_MODEL_PATH || path.join(ROOT, "piper", "id_ID-news_tts-medium.onnx");
 const SETUP_SCRIPT = path.join(ROOT, "setup-tts.ps1");
+
+const PORTABLE = fs.existsSync(PORTABLE_PY);
+// Perintah + argumen awal untuk memanggil piper.
+const PIPER_CMD = PORTABLE ? [PORTABLE_PY, "-m", "piper"] : [PIPER_EXE];
+const PYTHON_EXE = PORTABLE ? PORTABLE_PY : path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
 const TMP_DIR = path.join(os.tmpdir(), "printer-server-tts");
 
-const PYTHON_EXE = path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
 const DSP_SCRIPT = path.join(ROOT, "tts_dsp.py");
 
 // 1.0 = kecepatan normal; 1.20 = pelan-natural (varian X2, disukai user).
@@ -162,7 +171,8 @@ const setupState = {
 };
 
 function piperReady() {
-  return fs.existsSync(PIPER_EXE) && fs.existsSync(PIPER_MODEL);
+  const engineOk = PORTABLE ? fs.existsSync(PORTABLE_PY) : fs.existsSync(PIPER_EXE);
+  return engineOk && fs.existsSync(PIPER_MODEL);
 }
 
 /**
@@ -230,6 +240,7 @@ function ensureReady() {
 function synthesize(teks, file) {
   return new Promise((resolve, reject) => {
     const args = [
+      ...PIPER_CMD.slice(1),
       "-m", PIPER_MODEL,
       "-f", file,
       "--length_scale", String(PIPER_LENGTH_SCALE),
@@ -237,7 +248,7 @@ function synthesize(teks, file) {
       "--noise_w_scale", String(NOISE_W),
     ];
 
-    const p = spawn(PIPER_EXE, args, { windowsHide: true });
+    const p = spawn(PIPER_CMD[0], args, { windowsHide: true });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
     p.stdout.on("data", () => {});
@@ -292,8 +303,10 @@ function play(file) {
 }
 
 async function doSpeak(teks) {
-  if (!fs.existsSync(PIPER_EXE) || !fs.existsSync(PIPER_MODEL)) {
-    throw new Error("Piper belum siap: cek folder piper/.venv dan model id_ID-news_tts-medium.onnx");
+  if (!piperReady()) {
+    throw new Error(
+      "Mesin TTS belum siap: jalankan setup-tts.ps1 (atau biarkan server memasangnya otomatis)"
+    );
   }
 
   const bersih = sanitize(teks);
@@ -345,7 +358,8 @@ function status() {
     setup: piperReady() ? { ...setupState, state: "ready" } : setupState,
     engine: "piper",
     model: "id_ID-news_tts-medium",
-    piper: PIPER_EXE,
+    piper: PORTABLE ? PORTABLE_PY : PIPER_EXE,
+    portable: PORTABLE,
     model_path: PIPER_MODEL,
     length_scale: LENGTH_SCALE,
     piper_length_scale: PIPER_LENGTH_SCALE,

@@ -9,3 +9,6 @@ INSTALL.bat
 
 # TTS (Piper): model 61 MB + venv Python — diunduh lewat setup-tts.ps1, tidak di-track
 piper/
+
+# Penanda hash package-lock untuk START.bat
+.npm-lock-hash

@@ -24,6 +24,32 @@ if not exist "config.local.js" (
     echo.
 )
 
+REM ============================================================
+REM Pasang dependency npm HANYA kalau perlu:
+REM  - node_modules belum ada, atau
+REM  - package-lock.json berubah sejak instalasi terakhir
+REM Jadi cabang tidak diam-diam memakai dependency lama,
+REM tapi juga tidak npm install setiap kali start.
+REM ============================================================
+set "LOCK_NOW="
+for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-FileHash -LiteralPath 'package-lock.json' -Algorithm SHA256).Hash"`) do set "LOCK_NOW=%%H"
+set "LOCK_OLD="
+if exist ".npm-lock-hash" set /p LOCK_OLD=<".npm-lock-hash"
+
+if not exist "node_modules" goto :npm_install
+if /I "%LOCK_NOW%"=="%LOCK_OLD%" goto :npm_skip
+
+:npm_install
+echo Memasang dependency npm (package-lock berubah atau node_modules belum ada)...
+call npm install --omit=dev
+if errorlevel 1 echo [PERINGATAN] npm install gagal, server tetap dicoba dijalankan.
+>".npm-lock-hash" echo %LOCK_NOW%
+goto :start
+
+:npm_skip
+echo Dependency npm sudah sesuai, tidak perlu install.
+
+:start
 echo Starting Print Server...
 npm start
 pause
