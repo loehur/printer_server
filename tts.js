@@ -63,6 +63,13 @@ const SMOOTH_HZ = Number(process.env.TTS_SMOOTH || 8000);
 // Bunyi kasir "cring" sebelum kalimat.
 const INTRO = String(process.env.TTS_INTRO || "1") !== "0";
 const INTRO_GAIN = Number(process.env.TTS_INTRO_GAIN || 0.75);
+// Ducking volume: turun cepat (halus), naik kembali perlahan. 0 MB, tanpa dependency.
+const DUCK = String(process.env.TTS_DUCK || "1") !== "0";
+const DUCK_LEVEL = Number(process.env.TTS_DUCK_LEVEL || 0.35);
+const DUCK_DOWN_MS = Number(process.env.TTS_DUCK_DOWN_MS || 200);
+const DUCK_UP_MS = Number(process.env.TTS_DUCK_UP_MS || 1600);
+const DUCK_LOG = process.env.TTS_DUCK_LOG || "";
+const PLAY_SCRIPT = path.join(ROOT, "tts_play.ps1");
 // Piper harus bicara lebih lambat sebesar faktor pitch, karena DSP hanya
 // meng-resample (tanpa time-stretch) agar tidak muncul artefak metalik.
 const PIPER_LENGTH_SCALE = LENGTH_SCALE * PITCH;
@@ -293,11 +300,23 @@ function shape(src, dst) {
   });
 }
 
-/** Putar WAV sampai selesai (blocking sesuai durasi audio). */
+/** Putar WAV sampai selesai (blocking sesuai durasi audio), dengan ducking volume. */
 function play(file) {
   return new Promise((resolve, reject) => {
-    const cmd = `(New-Object Media.SoundPlayer '${file.replace(/'/g, "''")}').PlaySync()`;
-    const p = spawn("powershell", ["-NoProfile", "-Command", cmd], { windowsHide: true });
+    const pakaiSkrip = fs.existsSync(PLAY_SCRIPT);
+    const args = pakaiSkrip
+      ? [
+          "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", PLAY_SCRIPT,
+          "-Wav", file,
+          "-Duck", DUCK ? "1" : "0",
+          "-Level", String(DUCK_LEVEL),
+          "-DownMs", String(DUCK_DOWN_MS),
+          "-UpMs", String(DUCK_UP_MS),
+        ]
+      : ["-NoProfile", "-Command", `(New-Object Media.SoundPlayer '${file.replace(/'/g, "''")}').PlaySync()`];
+    if (pakaiSkrip && DUCK_LOG) args.push("-LogFile", DUCK_LOG);
+
+    const p = spawn("powershell", args, { windowsHide: true });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
     p.on("error", reject);
@@ -376,6 +395,10 @@ function status() {
     smooth_hz: SMOOTH_HZ,
     intro: INTRO,
     intro_gain: INTRO_GAIN,
+    duck: DUCK,
+    duck_level: DUCK_LEVEL,
+    duck_down_ms: DUCK_DOWN_MS,
+    duck_up_ms: DUCK_UP_MS,
     label: LABEL,
     last: lastResult,
   };
