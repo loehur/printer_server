@@ -43,7 +43,15 @@ try {
 if ($unduhOk) {
     Write-Host "[2/2] Ekstrak ke $piperDir ..."
     if (-not (Test-Path $piperDir)) { New-Item -ItemType Directory -Force -Path $piperDir | Out-Null }
-    Expand-Archive -Path $zip -DestinationPath $root -Force
+
+    # Expand-Archive berhenti di 135 dari 1283 file (batas panjang path Windows),
+    # jadi pakai tar bawaan Windows yang menangani path panjang dengan benar.
+    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+    if (Test-Path $tar) {
+        & $tar -xf $zip -C $root
+    } else {
+        Expand-Archive -Path $zip -DestinationPath $root -Force
+    }
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
     if (Test-Ready) {

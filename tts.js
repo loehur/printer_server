@@ -36,12 +36,18 @@ const PIPER_EXE = process.env.TTS_PIPER_EXE || path.join(ROOT, "piper", ".venv",
 const PIPER_MODEL = process.env.TTS_MODEL_PATH || path.join(ROOT, "piper", "id_ID-news_tts-medium.onnx");
 const SETUP_SCRIPT = path.join(ROOT, "setup-tts.ps1");
 
-const PORTABLE = fs.existsSync(PORTABLE_PY);
-// Perintah + argumen awal untuk memanggil piper.
-const PIPER_CMD = PORTABLE ? [PORTABLE_PY, "-m", "piper"] : [PIPER_EXE];
-const PYTHON_EXE = PORTABLE ? PORTABLE_PY : path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
+// Dicek setiap kali dipakai: pemasangan bisa terjadi saat server sedang jalan.
+function piperPortable() {
+  return fs.existsSync(PORTABLE_PY);
+}
+// Modul CLI-nya bernama "piper_tts" (paket lama "piper" sudah tidak punya __main__).
+function piperCmd() {
+  return piperPortable() ? [PORTABLE_PY, "-m", "piper_tts"] : [PIPER_EXE];
+}
+function pythonForDsp() {
+  return piperPortable() ? PORTABLE_PY : path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
+}
 const TMP_DIR = path.join(os.tmpdir(), "printer-server-tts");
-
 const DSP_SCRIPT = path.join(ROOT, "tts_dsp.py");
 
 // 1.0 = kecepatan normal; 1.20 = pelan-natural (varian X2, disukai user).
@@ -171,7 +177,7 @@ const setupState = {
 };
 
 function piperReady() {
-  const engineOk = PORTABLE ? fs.existsSync(PORTABLE_PY) : fs.existsSync(PIPER_EXE);
+  const engineOk = piperPortable() || fs.existsSync(PIPER_EXE);
   return engineOk && fs.existsSync(PIPER_MODEL);
 }
 
@@ -196,7 +202,7 @@ function ensureReady() {
   setupState.started_at = new Date().toISOString();
   setupState.error = null;
   setupState.log = [];
-  console.log("🔧 TTS belum terpasang — menjalankan setup-tts.ps1 (unduh model + venv)...");
+  console.log("🔧 TTS belum terpasang — mengunduh paket mesin suara (sekali saja, ~134 MB)...");
 
   return new Promise((resolve) => {
     const p = spawn(
@@ -240,7 +246,7 @@ function ensureReady() {
 function synthesize(teks, file) {
   return new Promise((resolve, reject) => {
     const args = [
-      ...PIPER_CMD.slice(1),
+      ...piperCmd().slice(1),
       "-m", PIPER_MODEL,
       "-f", file,
       "--length_scale", String(PIPER_LENGTH_SCALE),
@@ -248,7 +254,7 @@ function synthesize(teks, file) {
       "--noise_w_scale", String(NOISE_W),
     ];
 
-    const p = spawn(PIPER_CMD[0], args, { windowsHide: true });
+    const p = spawn(piperCmd()[0], args, { windowsHide: true });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
     p.stdout.on("data", () => {});
@@ -275,7 +281,7 @@ function shape(src, dst) {
       "--smooth", String(SMOOTH_HZ),
     ];
     if (INTRO) args.push("--intro", "--intro-gain", String(INTRO_GAIN));
-    const p = spawn(PYTHON_EXE, args, { windowsHide: true });
+    const p = spawn(pythonForDsp(), args, { windowsHide: true });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
     p.stdout.on("data", () => {});
@@ -358,8 +364,8 @@ function status() {
     setup: piperReady() ? { ...setupState, state: "ready" } : setupState,
     engine: "piper",
     model: "id_ID-news_tts-medium",
-    piper: PORTABLE ? PORTABLE_PY : PIPER_EXE,
-    portable: PORTABLE,
+    piper: piperPortable() ? PORTABLE_PY : PIPER_EXE,
+    portable: piperPortable(),
     model_path: PIPER_MODEL,
     length_scale: LENGTH_SCALE,
     piper_length_scale: PIPER_LENGTH_SCALE,
