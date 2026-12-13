@@ -7,6 +7,7 @@ const {
   printQRWithText,
   PORT_NAME,
 } = require("./print-cmd");
+const tts = require("./tts");
 
 const app = express();
 const PORT = 3000;
@@ -254,6 +255,72 @@ app.get("/health", (req, res) => {
   });
 });
 
+// ===== TTS Bahasa Indonesia (Piper, offline) =====
+
+// GET /tts/status -> kesiapan engine + hasil terakhir
+app.get("/tts/status", (req, res) => {
+  res.json({ ...tts.status(), queue: true });
+});
+
+// GET /tts/test -> ucapkan contoh (buka di browser untuk cek suara)
+app.get("/tts/test", async (req, res) => {
+  try {
+    const hasil = await tts.speakPayment({
+      total: Number(req.query.total || 125000),
+      metode: req.query.metode || "tunai",
+    });
+    res.json({ ok: true, ...hasil });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+// POST /tts/say  { text }  -> ucapkan teks bebas
+app.post("/tts/say", async (req, res) => {
+  const teks = typeof req.body === "string" ? req.body : req.body?.text;
+
+  if (!teks || !String(teks).trim()) {
+    return res.status(400).json({ ok: false, error: "Field 'text' wajib diisi" });
+  }
+
+  // wait=0 -> langsung balas, audio tetap diantrekan di latar belakang
+  if (String(req.query.wait) === "0") {
+    tts.speak(teks).catch((e) => console.error("❌ TTS:", e.message));
+    return res.json({ ok: true, queued: true, text: String(teks).trim() });
+  }
+
+  try {
+    const hasil = await tts.speak(teks);
+    res.json({ ok: true, ...hasil });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+// POST /tts/payment  { total, metode, kembalian, nama, cabang }  -> notifikasi kasir
+app.post("/tts/payment", async (req, res) => {
+  const data = req.body || {};
+  const kalimat = tts.buildPaymentSpeech({
+    total: data.total,
+    metode: data.metode,
+    kembalian: data.kembalian,
+    nama: data.nama,
+    cabang: data.cabang,
+  });
+
+  if (String(req.query.wait) === "0") {
+    tts.speakPayment(data).catch((e) => console.error("❌ TTS:", e.message));
+    return res.json({ ok: true, queued: true, text: kalimat });
+  }
+
+  try {
+    const hasil = await tts.speakPayment(data);
+    res.json({ ok: true, ...hasil });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
 // Start server
 app.listen(PORT, async () => {
   console.log(`
@@ -265,6 +332,10 @@ app.listen(PORT, async () => {
    - GET  /health    - Health check
    - POST /print     - Print text
    - POST /printqr   - Print QR Code with text
+   - GET  /tts/status  - Status TTS (Piper, Bahasa Indonesia)
+   - GET  /tts/test    - Ucapkan contoh pembayaran
+   - POST /tts/say     - Ucapkan teks bebas { text }
+   - POST /tts/payment - Notifikasi pembayaran { total, metode }
 
 ⌨️ Keyboard Shortcuts:
    - Tekan 't' + Enter = Test Print
@@ -272,6 +343,7 @@ app.listen(PORT, async () => {
    - Tekan 'usb' + Enter = List port printer USB
    - Tekan 'com' + Enter = List port COM/serial
    - Tekan 'x' + Enter = Exit Server
+   - Tekan 's' + Enter = Test Suara / TTS
    - Tekan 'h' + Enter = Help
 
 ✨ Printer Ready!
@@ -377,11 +449,18 @@ app.listen(PORT, async () => {
       console.log("\n👋 Server shutting down...");
       rl.close();
       process.exit(0);
+    } else if (key === "s") {
+      // Test TTS: ucapkan contoh pembayaran
+      tts
+        .speakPayment({ total: 125000, metode: "tunai" })
+        .then((h) => console.log(`\n🔊 TTS selesai (${h.total_ms} ms): ${h.text}\n`))
+        .catch((e) => console.error("\n❌ TTS gagal:", e.message, "\n"));
     } else if (key === "h") {
       // Help
       console.log(`
 ⌨️  Keyboard Shortcuts:
    t = Test Print (text)
+   s = Test Suara / TTS (contoh pembayaran)
    q = Test QR Print (akan tanya panjang karakter, max 300)
    usb = List port printer USB (Get-PrinterPort)
    com = List port COM/serial (Win32_SerialPort)

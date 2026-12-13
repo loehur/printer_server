@@ -6,3 +6,6 @@ config.local.js
 
 # Bootstrapper di luar repo (distribusi terpisah)
 INSTALL.bat
+
+# TTS (Piper): model 61 MB + venv Python — diunduh lewat setup-tts.ps1, tidak di-track
+piper/
