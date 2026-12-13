@@ -209,6 +209,7 @@ function moduleOk() {
 
 function invalidasiCekModul() {
   cekModulCache = { at: 0, ok: null };
+  if (typeof diagCache !== "undefined") diagCache = { at: 0, hasil: null };
 }
 
 function piperReady() {
@@ -224,11 +225,56 @@ function piperReadyFresh() {
   return engineOk && fs.existsSync(PIPER_MODEL);
 }
 
+// Jalankan pemeriksaan impor dan simpan pesan kesalahannya. Bedanya penting:
+// "No module named" = file paket tidak ada (ekstraksi/karantina),
+// "DLL load failed" = runtime Visual C++ kurang, bukan paketnya rusak.
+let diagCache = { at: 0, hasil: null };
+function moduleDiagnosa() {
+  const sekarang = Date.now();
+  if (diagCache.hasil && sekarang - diagCache.at < 15000) return diagCache.hasil;
+
+  if (!piperPortable()) {
+    const hasil = { ok: fs.existsSync(PIPER_EXE), error: null, files: 0, versi: null };
+    diagCache = { at: sekarang, hasil };
+    return hasil;
+  }
+
+  const r = spawnSync(PORTABLE_PY, ["-c", "import piper_tts, sys; print(sys.version.split()[0])"], {
+    timeout: 25000,
+    windowsHide: true,
+    encoding: "utf8",
+  });
+  const galat = String(r.stderr || "").trim().split(/\r?\n/).filter(Boolean).pop() || null;
+  let jumlah = 0;
+  let adaPaket = false;
+  try {
+    const sp = path.join(ROOT, "piper", "Lib", "site-packages");
+    jumlah = fs.readdirSync(sp).length;
+    adaPaket = fs.existsSync(path.join(sp, "piper_tts"));
+  } catch (_) {}
+
+  const hasil = {
+    ok: r.status === 0,
+    error: galat,
+    files: jumlah,
+    paketAda: adaPaket,
+    versi: r.status === 0 ? String(r.stdout || "").trim() : null,
+  };
+  diagCache = { at: sekarang, hasil };
+  return hasil;
+}
+
 // Rincian apa yang kurang, supaya pesan gagal tidak menyesatkan.
 function diagnosaPiper() {
   const kurang = [];
   if (!piperPortable() && !fs.existsSync(PIPER_EXE)) kurang.push("python/piper.exe tidak ada");
-  if (piperPortable() && !moduleOk()) kurang.push("modul piper_tts tidak bisa diimpor");
+  if (piperPortable()) {
+    const d = moduleDiagnosa();
+    if (!d.ok) {
+      kurang.push("impor piper_tts gagal" + (d.error ? ": " + d.error : "") +
+        (!d.paketAda ? " (folder piper_tts tidak ada - ekstraksi tidak lengkap atau dikarantina antivirus)" : ""));
+    }
+  }
   if (!fs.existsSync(PIPER_MODEL)) kurang.push("model suara .onnx tidak ada");
   return kurang.length ? kurang.join(", ") : "semua komponen ada";
 }
@@ -466,6 +512,7 @@ function status() {
     model: "id_ID-news_tts-medium",
     piper: piperPortable() ? PORTABLE_PY : PIPER_EXE,
     portable: piperPortable(),
+    diag: moduleDiagnosa(),
     model_path: PIPER_MODEL,
     length_scale: LENGTH_SCALE,
     piper_length_scale: PIPER_LENGTH_SCALE,
