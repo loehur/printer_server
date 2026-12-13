@@ -11,7 +11,7 @@
 # Engine : piper (rhasspy/piper) MIT. Model: id_ID-news_tts-medium MIT.
 
 param(
-    [string]$ZipUrl = "https://api.nalju.com/piper-portable.zip"
+    [string]$ZipUrl = "https://github.com/loehur/printer_server/releases/download/tts-v1/piper-portable.zip"
 )
 
 $ErrorActionPreference = "Stop"
