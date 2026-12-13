@@ -27,8 +27,9 @@ const os = require("os");
 const path = require("path");
 
 const ROOT = __dirname;
-const PIPER_EXE = path.join(ROOT, "piper", ".venv", "Scripts", "piper.exe");
-const PIPER_MODEL = path.join(ROOT, "piper", "id_ID-news_tts-medium.onnx");
+const PIPER_EXE = process.env.TTS_PIPER_EXE || path.join(ROOT, "piper", ".venv", "Scripts", "piper.exe");
+const PIPER_MODEL = process.env.TTS_MODEL_PATH || path.join(ROOT, "piper", "id_ID-news_tts-medium.onnx");
+const SETUP_SCRIPT = path.join(ROOT, "setup-tts.ps1");
 const TMP_DIR = path.join(os.tmpdir(), "printer-server-tts");
 
 const PYTHON_EXE = path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
@@ -151,6 +152,80 @@ function ensureTmp() {
 let antrean = Promise.resolve();
 let lastResult = null;
 
+// Status pemasangan otomatis (dipakai /tts/status dan log server).
+const setupState = {
+  state: "idle", // idle | ready | running | failed
+  started_at: null,
+  finished_at: null,
+  error: null,
+  log: [],
+};
+
+function piperReady() {
+  return fs.existsSync(PIPER_EXE) && fs.existsSync(PIPER_MODEL);
+}
+
+/**
+ * Pastikan mesin TTS tersedia. Kalau belum, jalankan setup-tts.ps1 sekali
+ * (unduh model 61 MB + venv Python). Dipanggil server saat start, jadi PC
+ * cabang yang baru `git pull` langsung memasang sendiri tanpa langkah manual.
+ */
+function ensureReady() {
+  if (piperReady()) {
+    setupState.state = "ready";
+    return Promise.resolve(true);
+  }
+  if (setupState.state === "running") return Promise.resolve(false);
+  if (!fs.existsSync(SETUP_SCRIPT)) {
+    setupState.state = "failed";
+    setupState.error = "setup-tts.ps1 tidak ditemukan";
+    return Promise.resolve(false);
+  }
+
+  setupState.state = "running";
+  setupState.started_at = new Date().toISOString();
+  setupState.error = null;
+  setupState.log = [];
+  console.log("🔧 TTS belum terpasang — menjalankan setup-tts.ps1 (unduh model + venv)...");
+
+  return new Promise((resolve) => {
+    const p = spawn(
+      "powershell",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SETUP_SCRIPT],
+      { windowsHide: true }
+    );
+    const catat = (buf) => {
+      const baris = buf.toString().split(/\r?\n/).filter(Boolean);
+      for (const b of baris) {
+        setupState.log.push(b.trim());
+        console.log("   [tts-setup]", b.trim());
+      }
+      if (setupState.log.length > 40) setupState.log = setupState.log.slice(-40);
+    };
+    p.stdout.on("data", catat);
+    p.stderr.on("data", catat);
+    p.on("error", (err) => {
+      setupState.state = "failed";
+      setupState.error = err.message;
+      setupState.finished_at = new Date().toISOString();
+      resolve(false);
+    });
+    p.on("close", (code) => {
+      setupState.finished_at = new Date().toISOString();
+      if (code === 0 && piperReady()) {
+        setupState.state = "ready";
+        console.log("✅ TTS siap dipakai.");
+        resolve(true);
+      } else {
+        setupState.state = "failed";
+        setupState.error = `setup keluar dengan kode ${code}`;
+        console.warn("⚠️  TTS gagal dipasang:", setupState.error);
+        resolve(false);
+      }
+    });
+  });
+}
+
 /** Jalankan piper untuk menghasilkan WAV. */
 function synthesize(teks, file) {
   return new Promise((resolve, reject) => {
@@ -265,7 +340,9 @@ function speakPayment(data) {
 
 function status() {
   return {
-    ok: fs.existsSync(PIPER_EXE) && fs.existsSync(PIPER_MODEL),
+    ok: piperReady(),
+    // Kalau mesin sudah ada, laporkan "ready" walau bootstrap tidak pernah dipanggil.
+    setup: piperReady() ? { ...setupState, state: "ready" } : setupState,
     engine: "piper",
     model: "id_ID-news_tts-medium",
     piper: PIPER_EXE,
@@ -284,4 +361,13 @@ function status() {
   };
 }
 
-module.exports = { speak, speakPayment, buildPaymentSpeech, angkaKeKata, rupiah, status };
+module.exports = {
+  speak,
+  speakPayment,
+  buildPaymentSpeech,
+  angkaKeKata,
+  rupiah,
+  status,
+  ensureReady,
+  piperReady,
+};

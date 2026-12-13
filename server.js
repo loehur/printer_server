@@ -277,6 +277,14 @@ app.get("/tts/test", async (req, res) => {
 
 // POST /tts/say  { text }  -> ucapkan teks bebas
 app.post("/tts/say", async (req, res) => {
+  if (!tts.piperReady()) {
+    return res.status(503).json({
+      ok: false,
+      error: "Mesin TTS belum siap (sedang dipasang otomatis). Coba lagi beberapa menit.",
+      setup: tts.status().setup,
+    });
+  }
+
   const teks = typeof req.body === "string" ? req.body : req.body?.text;
 
   if (!teks || !String(teks).trim()) {
@@ -299,6 +307,14 @@ app.post("/tts/say", async (req, res) => {
 
 // POST /tts/payment  { total, metode, kembalian, nama, cabang }  -> notifikasi kasir
 app.post("/tts/payment", async (req, res) => {
+  if (!tts.piperReady()) {
+    return res.status(503).json({
+      ok: false,
+      error: "Mesin TTS belum siap (sedang dipasang otomatis). Coba lagi beberapa menit.",
+      setup: tts.status().setup,
+    });
+  }
+
   const data = req.body || {};
   const kalimat = tts.buildPaymentSpeech({
     total: data.total,
@@ -348,6 +364,11 @@ app.listen(PORT, async () => {
 
 ✨ Printer Ready!
 `);
+
+  // Pasang mesin TTS otomatis kalau belum ada (cabang baru setelah git pull).
+  if (!tts.piperReady()) {
+    tts.ensureReady().catch((e) => console.warn("⚠️  Bootstrap TTS gagal:", e.message));
+  }
 
   // Setup keyboard input listener
   const rl = readline.createInterface({
