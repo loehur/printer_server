@@ -207,6 +207,46 @@ function moduleOk() {
   return cekModulCache.ok;
 }
 
+// onnxruntime butuh runtime Visual C++ (msvcp140/vcruntime140). PC kasir yang
+// belum pernah memasang aplikasi C++ tidak punya DLL ini di System32, sehingga
+// "import onnxruntime" gagal dengan "DLL load failed". Kita bawa DLL-nya di
+// folder dlls\ dan salin ke piper\ (app-local), jadi tidak perlu installer VC++.
+const DLL_WAJIB = [
+  "msvcp140.dll",
+  "msvcp140_1.dll",
+  "msvcp140_2.dll",
+  "concrt140.dll",
+  "vcruntime140.dll",
+  "vcruntime140_1.dll",
+];
+const DLL_SUMBER = path.join(ROOT, "dlls");
+
+function pastikanDllMsvc() {
+  if (!piperPortable()) return { disalin: [], kurang: [] };
+  const disalin = [];
+  const kurang = [];
+  for (const nama of DLL_WAJIB) {
+    const target = path.join(ROOT, "piper", nama);
+    if (fs.existsSync(target)) continue;
+    const sumber = path.join(DLL_SUMBER, nama);
+    if (!fs.existsSync(sumber)) {
+      kurang.push(nama);
+      continue;
+    }
+    try {
+      fs.copyFileSync(sumber, target);
+      disalin.push(nama);
+    } catch (e) {
+      kurang.push(nama);
+    }
+  }
+  if (disalin.length) {
+    console.log("+ DLL runtime C++ disalin ke folder piper: " + disalin.join(", "));
+    invalidasiCekModul();
+  }
+  return { disalin, kurang };
+}
+
 function invalidasiCekModul() {
   cekModulCache = { at: 0, ok: null };
   if (typeof diagCache !== "undefined") diagCache = { at: 0, hasil: null };
@@ -263,6 +303,8 @@ function moduleDiagnosa() {
   diagCache = { at: sekarang, hasil };
   return hasil;
 }
+
+pastikanDllMsvc();
 
 // Rincian apa yang kurang, supaya pesan gagal tidak menyesatkan.
 function diagnosaPiper() {
@@ -348,6 +390,7 @@ function ensureReady() {
     });
     p.on("close", (code) => {
       setupState.finished_at = new Date().toISOString();
+      if (code === 0) pastikanDllMsvc();
       if (code === 0 && piperReadyFresh()) {
         setupState.state = "ready";
         console.log("✅ TTS siap dipakai.");

@@ -1,4 +1,4 @@
-# setup-tts.ps1 — siapkan mesin suara Bahasa Indonesia (Piper) di PC kasir.
+﻿# setup-tts.ps1 — siapkan mesin suara Bahasa Indonesia (Piper) di PC kasir.
 #
 # Jalankan sekali per PC:  powershell -ExecutionPolicy Bypass -File setup-tts.ps1
 # Server juga memanggil skrip ini otomatis saat start kalau folder piper\ belum ada.
@@ -19,6 +19,31 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $piperDir = Join-Path $root "piper"
 $model = Join-Path $piperDir "id_ID-news_tts-medium.onnx"
 $portablePy = Join-Path $piperDir "python.exe"
+
+# onnxruntime butuh runtime C++ (msvcp140/vcruntime140). Di PC yang belum punya
+# redistributable, impor gagal "DLL load failed". Kami bawa DLL-nya di folder
+# dlls\ dan menyalinnya ke piper\ supaya tidak perlu installer VC++.
+$dllWajib = @("msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","concrt140.dll","vcruntime140.dll","vcruntime140_1.dll")
+$dllSumber = Join-Path $root "dlls"
+
+function Salin-DllRuntime {
+    if (-not (Test-Path $dllSumber)) { return }
+    foreach ($d in $dllWajib) {
+        $target = Join-Path $piperDir $d
+        if (Test-Path $target) { continue }
+        $sumber = Join-Path $dllSumber $d
+        if (Test-Path $sumber) {
+            Copy-Item $sumber $target -Force
+            Write-Host "   + DLL $d" -ForegroundColor DarkGray
+        }
+    }
+}
+
+function Test-Impor {
+    if (-not (Test-Path $portablePy)) { return $true }
+    $out = & $portablePy -c "import piper_tts" 2>&1
+    return ($LASTEXITCODE -eq 0)
+}
 
 function Test-Ready {
     return (Test-Path $portablePy) -and (Test-Path $model)
@@ -55,6 +80,11 @@ if ($unduhOk) {
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
     if (Test-Ready) {
+        Salin-DllRuntime
+        if (-not (Test-Impor)) {
+            $err = (& $portablePy -c "import piper_tts" 2>&1 | Select-Object -Last 1)
+            Write-Host "   impor piper_tts masih gagal: $err" -ForegroundColor Yellow
+        }
         Write-Host "SELESAI (portable). Uji: buka http://localhost:3000/tts/test" -ForegroundColor Green
         exit 0
     }
