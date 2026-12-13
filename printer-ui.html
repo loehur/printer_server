@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Konfigurasi Printer - printer_server</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --acc:#3b82f6; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; padding:20px; }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:12.5px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .chip { display:inline-block; padding:4px 9px; border-radius:999px; font-size:12px; font-weight:700; }
+  .chip.ok { background:rgba(34,197,94,.15); color:var(--ok); }
+  .chip.warn { background:rgba(245,158,11,.15); color:var(--warn); }
+  .chip.err { background:rgba(239,68,68,.15); color:var(--err); }
+  .chip.info { background:rgba(59,130,246,.15); color:#93c5fd; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; font-weight:700; }
+  td.mono, code { font-family: ui-monospace, Consolas, monospace; }
+  button { border:0; border-radius:9px; padding:9px 14px; font-weight:700; font-size:13px; cursor:pointer; }
+  button.primary { background:var(--acc); color:#fff; }
+  button.ghost { background:transparent; color:var(--txt); border:1px solid var(--line); }
+  button:disabled { opacity:.55; cursor:default; }
+  .log { background:#0b1220; border:1px solid var(--line); border-radius:9px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; white-space:pre-wrap; max-height:260px; overflow:auto; }
+  .log div { margin-bottom:4px; }
+  .log .ok { color:var(--ok); }
+  .log .gagal { color:var(--err); }
+  .log .info { color:var(--muted); }
+  .log .peringatan { color:var(--warn); }
+  ul.warn { margin:6px 0 0; padding-left:18px; color:var(--warn); font-size:12.5px; }
+  .hint { color:var(--muted); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Konfigurasi Printer</h1>
+  <div class="sub">Mendeteksi port printer sendiri, lalu menyiapkan queue cetak ESC/POS (RAW) tanpa mencari port manual.</div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;">
+      <div class="row" id="ringkasan"><span class="chip info">Memeriksa...</span></div>
+      <div class="row">
+        <button class="ghost" id="btnRefresh">Periksa ulang</button>
+        <button class="primary" id="btnRepair">Perbaiki konfigurasi</button>
+      </div>
+    </div>
+    <div id="warnBox"></div>
+  </div>
+
+  <div class="card">
+    <div class="sub" style="margin:0 0 8px;">Printer &amp; port yang terdeteksi</div>
+    <table>
+      <thead><tr><th>Printer</th><th>Port</th><th>Driver</th><th>Status</th></tr></thead>
+      <tbody id="tblPrinter"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <div class="sub" style="margin:0;">Hasil perbaikan</div>
+      <button class="ghost" id="btnTest">Tes cetak</button>
+    </div>
+    <div class="log" id="log"><div class="info">Belum ada tindakan.</div></div>
+    <div class="hint">Tombol "Perbaiki konfigurasi" akan memunculkan permintaan izin Administrator (UAC) satu kali.</div>
+  </div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = (pesan, jenis = "info") => {
+    const d = document.createElement("div");
+    d.className = jenis;
+    d.textContent = pesan;
+    $("log").appendChild(d);
+    $("log").scrollTop = $("log").scrollHeight;
+  };
+  const bersihkanLog = () => { $("log").innerHTML = ""; };
+
+  function renderStatus(s) {
+    const ringkas = $("ringkasan");
+    ringkas.innerHTML = "";
+
+    const usb = (s.usbPencetak || []).filter((u) => u.present);
+    const chip = (kelas, teks) => {
+      const c = document.createElement("span");
+      c.className = "chip " + kelas;
+      c.textContent = teks;
+      ringkas.appendChild(c);
+    };
+
+    if (usb.length) {
+      chip("ok", "Printer USB: " + usb.map((u) => u.port + (u.deskripsi ? " (" + u.deskripsi + ")" : "")).join(", "));
+    } else if ((s.comPorts || []).length) {
+      chip("warn", "Tidak ada printer USB, ada COM: " + s.comPorts.map((c) => c.port).join(", "));
+    } else {
+      chip("err", "Tidak ada printer terdeteksi");
+    }
+    chip(s.queueAda ? "ok" : "warn", "Queue " + s.queueDefault + (s.queueAda ? " sudah ada" : " belum ada"));
+    chip(s.admin ? "ok" : "info", s.admin ? "Berjalan sebagai admin" : "Bukan admin (perbaikan akan minta UAC)");
+
+    const warnings = s.peringatan || [];
+    const kotak = $("warnBox");
+    kotak.innerHTML = "";
+    if (warnings.length) {
+      const ul = document.createElement("ul");
+      ul.className = "warn";
+      warnings.forEach((w) => {
+        const li = document.createElement("li");
+        li.textContent = w;
+        ul.appendChild(li);
+      });
+      kotak.appendChild(ul);
+    }
+
+    const tbody = $("tblPrinter");
+    tbody.innerHTML = "";
+    (s.printers || []).forEach((p) => {
+      const tr = document.createElement("tr");
+      const statusKelas = p.status === "Normal" ? "ok" : (p.status === "PendingDeletion" ? "err" : "warn");
+      tr.innerHTML =
+        "<td>" + p.nama + "</td>" +
+        '<td class="mono">' + p.port + "</td>" +
+        "<td>" + p.driver + "</td>" +
+        '<td><span class="chip ' + statusKelas + '">' + p.status + "</span></td>";
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function muat() {
+    try {
+      const r = await fetch("/printer/status");
+      const s = await r.json();
+      if (!s.ok) throw new Error(s.error || "Gagal memeriksa");
+      renderStatus(s);
+    } catch (e) {
+      $("ringkasan").innerHTML = '<span class="chip err">Gagal memeriksa: ' + e.message + "</span>";
+    }
+  }
+
+  async function aksi(url, tombol, label) {
+    const teksAsli = tombol.textContent;
+    tombol.disabled = true;
+    tombol.textContent = label;
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      return await r.json();
+    } finally {
+      tombol.disabled = false;
+      tombol.textContent = teksAsli;
+    }
+  }
+
+  $("btnRefresh").addEventListener("click", muat);
+
+  $("btnRepair").addEventListener("click", async () => {
+    bersihkanLog();
+    log("Meminta izin Administrator...", "info");
+    try {
+      const hasil = await aksi("/printer/repair", $("btnRepair"), "Memperbaiki...");
+      if (!hasil.ok) {
+        log(hasil.error || "Perbaikan gagal.", "gagal");
+      } else {
+        log("Port yang dipakai: " + hasil.port, "info");
+        (hasil.langkah || []).forEach((l) => log("- " + l.pesan, l.status));
+      }
+      await muat();
+    } catch (e) {
+      log("Gagal: " + e.message, "gagal");
+    }
+  });
+
+  $("btnTest").addEventListener("click", async () => {
+    log("Mengirim tes cetak...", "info");
+    try {
+      const hasil = await aksi("/printer/test", $("btnTest"), "Mengirim...");
+      log(hasil.hasil || hasil.error || "-", hasil.ok ? "ok" : "gagal");
+    } catch (e) {
+      log("Gagal: " + e.message, "gagal");
+    }
+  });
+
+  muat();
+</script>
+</body>
+</html>

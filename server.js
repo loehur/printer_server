@@ -8,6 +8,7 @@ const {
   PORT_NAME,
 } = require("./print-cmd");
 const tts = require("./tts");
+const setupPrinter = require("./printer_setup");
 
 const app = express();
 const PORT = 3000;
@@ -338,6 +339,47 @@ app.post("/tts/payment", async (req, res) => {
 });
 
 // Start server
+// ===== Konfigurasi Printer (deteksi port + perbaikan queue) =====
+
+// GET /printer -> halaman UI
+app.get("/printer", (req, res) => {
+  res.sendFile(require("path").join(__dirname, "printer-ui.html"));
+});
+
+// GET /printer/status -> deteksi (read-only, tidak butuh admin)
+app.get("/printer/status", async (req, res) => {
+  try {
+    const hasil = await setupPrinter.detect();
+    res.json(hasil);
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+// POST /printer/repair -> buat/perbaiki queue + port + driver (UAC sekali)
+app.post("/printer/repair", async (req, res) => {
+  try {
+    const hasil = await setupPrinter.repair({
+      port: req.body?.port,
+      printer: req.body?.printer,
+      test: true,
+    });
+    res.json(hasil);
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+// POST /printer/test -> kirim ESC/POS mentah ke queue
+app.post("/printer/test", async (req, res) => {
+  try {
+    const hasil = await setupPrinter.testCetak({ printer: req.body?.printer });
+    res.json(hasil);
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
 app.listen(PORT, async () => {
   console.log(`
 🌐 Host: http://localhost:${PORT}
@@ -356,6 +398,9 @@ app.listen(PORT, async () => {
 ⌨️ Keyboard Shortcuts:
    - Tekan 't' + Enter = Test Print
    - Tekan 'q' + Enter = Test QR Print (dengan input panjang karakter)
+   - Tekan 'p' + Enter = Periksa konfigurasi printer (port terdeteksi)
+   - Tekan 'fix' + Enter = Perbaiki konfigurasi printer (butuh admin)
+   - Buka http://localhost:3000/printer = Halaman konfigurasi printer
    - Tekan 'usb' + Enter = List port printer USB
    - Tekan 'com' + Enter = List port COM/serial
    - Tekan 'x' + Enter = Exit Server
@@ -524,6 +569,33 @@ app.listen(PORT, async () => {
           rl.resume();
         }
       })();
+    } else if (key === "p" || key === "printer") {
+      (async () => {
+        try {
+          const s = await setupPrinter.detect();
+          const usb = (s.usbPencetak || []).filter((u) => u.present);
+          console.log("\n🖨️  Konfigurasi printer:");
+          console.log("   Port terdeteksi : " + (s.saranPort || "(tidak ada)"));
+          console.log("   Queue " + s.queueDefault + "  : " + (s.queueAda ? "sudah ada di " + s.queuePort : "belum ada"));
+          if (usb.length) console.log("   Perangkat USB   : " + usb.map((u) => u.port + " (" + u.deskripsi + ")").join(", "));
+          (s.peringatan || []).forEach((w) => console.log("   ⚠️  " + w));
+          console.log("\n   Ketik 'fix' + Enter untuk memperbaiki (butuh izin Administrator).");
+          console.log("   Atau buka http://localhost:3000/printer di browser.\n");
+        } catch (e) {
+          console.error("❌ " + e.message + "\n");
+        }
+      })();
+    } else if (key === "fix") {
+      (async () => {
+        try {
+          console.log("\n🔧 Memperbaiki konfigurasi printer (izin Administrator mungkin diminta)...");
+          const h = await setupPrinter.repair({});
+          (h.langkah || []).forEach((l) => console.log("   [" + l.status + "] " + l.pesan));
+          console.log("");
+        } catch (e) {
+          console.error("❌ " + e.message + "\n");
+        }
+      })();
     } else if (key === "usb") {
       runPowerShell(
         "Get-PrinterPort | Where-Object { $_.Name -like 'USB*' } | Format-Table Name, Description, PrinterHostAddress -AutoSize",
@@ -546,6 +618,8 @@ app.listen(PORT, async () => {
    t = Test Print (text)
    s = Test Suara (pilih metode & nominal)
    q = Test QR Print (akan tanya panjang karakter, max 300)
+   p   = Periksa konfigurasi printer (deteksi port + queue)
+   fix = Perbaiki konfigurasi printer (buat queue RAW, butuh admin)
    usb = List port printer USB (Get-PrinterPort)
    com = List port COM/serial (Win32_SerialPort)
    x = Exit Server (atau ketik 'exit' / 'quit')
