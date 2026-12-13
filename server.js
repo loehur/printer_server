@@ -269,6 +269,16 @@ app.get("/tts/status", (req, res) => {
   res.json({ ...tts.status(), queue: true });
 });
 
+// POST /tts/repair -> paksa pasang ulang mesin suara (folder piper dipindah, unduh ulang)
+app.post("/tts/repair", async (req, res) => {
+  try {
+    const ok = await tts.repair();
+    res.status(ok ? 200 : 503).json({ ok, status: tts.status() });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
 // GET /tts/test -> ucapkan contoh (buka di browser untuk cek suara)
 app.get("/tts/test", async (req, res) => {
   try {

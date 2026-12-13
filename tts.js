@@ -22,7 +22,7 @@
  * Catatan: satu antrean (queue) supaya dua notifikasi tidak tumpang tindih.
  */
 
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -189,9 +189,43 @@ const setupState = {
   log: [],
 };
 
+// Cek modul piper_tts benar-benar bisa diimpor. Folder piper bisa ADA tetapi
+// isinya tidak lengkap (ekstraksi terputus / dikarantina antivirus) -> piper
+// gagal dengan traceback runpy "No module named piper_tts".
+let cekModulCache = { at: 0, ok: null };
+function moduleOk() {
+  if (!piperPortable()) return true; // venv: biar diputuskan oleh keberadaan exe
+  const sekarang = Date.now();
+  if (cekModulCache.ok !== null && sekarang - cekModulCache.at < 30000) {
+    return cekModulCache.ok;
+  }
+  const r = spawnSync(PORTABLE_PY, ["-c", "import piper_tts"], {
+    timeout: 20000,
+    windowsHide: true,
+  });
+  cekModulCache = { at: sekarang, ok: r.status === 0 };
+  return cekModulCache.ok;
+}
+
 function piperReady() {
-  const engineOk = piperPortable() || fs.existsSync(PIPER_EXE);
+  const engineOk = piperPortable() ? moduleOk() : fs.existsSync(PIPER_EXE);
   return engineOk && fs.existsSync(PIPER_MODEL);
+}
+
+// Pindahkan folder piper yang rusak (bukan dihapus) supaya bisa diperiksa,
+// lalu biarkan setup-tts.ps1 memasang ulang.
+function singkirkanPiperRusak() {
+  const dir = path.join(ROOT, "piper");
+  if (!fs.existsSync(dir)) return null;
+  const tujuan = path.join(ROOT, `piper.rusak-${Date.now()}`);
+  try {
+    fs.renameSync(dir, tujuan);
+    console.log(`⚠️  Folder piper tidak lengkap, dipindah ke ${path.basename(tujuan)}`);
+    return tujuan;
+  } catch (e) {
+    console.warn("⚠️  Gagal memindahkan folder piper:", e.message);
+    return null;
+  }
 }
 
 /**
@@ -205,6 +239,11 @@ function ensureReady() {
     return Promise.resolve(true);
   }
   if (setupState.state === "running") return Promise.resolve(false);
+  // Folder ada tetapi tidak bisa dipakai (modul hilang / model tidak ada):
+  // pindahkan dulu, kalau tidak setup akan menimpa di atas sisa yang rusak.
+  if (fs.existsSync(path.join(ROOT, "piper"))) {
+    singkirkanPiperRusak();
+  }
   if (!fs.existsSync(SETUP_SCRIPT)) {
     setupState.state = "failed";
     setupState.error = "setup-tts.ps1 tidak ditemukan";
@@ -253,6 +292,16 @@ function ensureReady() {
       }
     });
   });
+}
+
+/**
+ * Paksa pasang ulang mesin suara: pindahkan folder piper yang ada, lalu jalankan
+ * setup-tts.ps1. Dipakai endpoint POST /tts/repair saat mesin suara rusak.
+ */
+async function repair() {
+  singkirkanPiperRusak();
+  setupState.state = "idle";
+  return ensureReady();
 }
 
 /** Jalankan piper untuk menghasilkan WAV. */
@@ -423,4 +472,5 @@ module.exports = {
   status,
   ensureReady,
   piperReady,
+  repair,
 };
