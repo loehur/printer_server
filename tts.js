@@ -67,6 +67,8 @@ const INTRO_GAIN = Number(process.env.TTS_INTRO_GAIN || 0.75);
 // Ducking: volume APLIKASI LAIN (Chrome/YouTube/Spotify) dikecilkan, bukan volume
 // master — supaya notifikasi kita tetap terdengar penuh.
 const DUCK = String(process.env.TTS_DUCK || "1") !== "0";
+// 1 = suara aplikasi lain dihilangkan total (mute), 0 = hanya dikecilkan ke DUCK_LEVEL.
+const DUCK_MUTE = String(process.env.TTS_DUCK_MUTE || "1") !== "0";
 const DUCK_LEVEL = Number(process.env.TTS_DUCK_LEVEL || 0.30);
 const DUCK_DOWN_MS = Number(process.env.TTS_DUCK_DOWN_MS || 220);
 const DUCK_UP_MS = Number(process.env.TTS_DUCK_UP_MS || 1500);
@@ -311,6 +313,7 @@ function play(file) {
           "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", PLAY_SCRIPT,
           "-Wav", file,
           "-Duck", DUCK ? "1" : "0",
+          "-Mute", DUCK_MUTE ? "1" : "0",
           "-Level", String(DUCK_LEVEL),
           "-DownMs", String(DUCK_DOWN_MS),
           "-UpMs", String(DUCK_UP_MS),
@@ -398,6 +401,7 @@ function status() {
     intro: INTRO,
     intro_gain: INTRO_GAIN,
     duck: DUCK,
+    duck_mute: DUCK_MUTE,
     duck_level: DUCK_LEVEL,
     duck_down_ms: DUCK_DOWN_MS,
     duck_up_ms: DUCK_UP_MS,

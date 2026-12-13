@@ -7,7 +7,8 @@
 # Parameter:
 #   -Wav     path WAV 16-bit PCM
 #   -Duck    1 = aktifkan ducking sesi lain, 0 = putar biasa
-#   -Level   target relatif volume sesi lain (0.30 = 30% dari volume mereka)
+#   -Mute    1 = suara aplikasi lain DIHILANGKAN total (default), 0 = hanya dikecilkan
+#   -Level   kalau -Mute 0: target relatif volume sesi lain (0.30 = 30%)
 #   -DownMs  durasi fade turun (default 220 ms)
 #   -UpMs    durasi fade naik kembali (default 1500 ms)
 #   -LogFile opsional: catat jejak (untuk uji/diagnosa)
@@ -15,6 +16,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Wav,
     [int]$Duck = 1,
+    [int]$Mute = 1,
     [double]$Level = 0.30,
     [int]$DownMs = 220,
     [int]$UpMs = 1500,
@@ -147,6 +149,20 @@ public class SesiAudio
         int hr = Volume.SetMasterVolume(level, Guid.Empty);
         if (hr != 0) throw new Exception("SetMasterVolume 0x" + hr.ToString("X8"));
     }
+
+    public void SetMute(bool mute)
+    {
+        int hr = Volume.SetMute(mute, Guid.Empty);
+        if (hr != 0) throw new Exception("SetMute 0x" + hr.ToString("X8"));
+    }
+
+    public bool GetMute()
+    {
+        bool mute;
+        int hr = Volume.GetMute(out mute);
+        if (hr != 0) throw new Exception("GetMute 0x" + hr.ToString("X8"));
+        return mute;
+    }
 }
 
 public static class Audio
@@ -218,38 +234,38 @@ if ($Duck -eq 1) {
         $semua = [Audio]::Sessions()
         # Lewati sesi milik proses ini sendiri dan system sounds (pid 0).
         $sesi = @($semua | Where-Object { $_.Pid -ne 0 -and $_.Pid -ne $PID -and $_.Awal -gt 0.01 })
+        foreach ($x in $sesi) {
+            try { $x | Add-Member -NotePropertyName AwalMute -NotePropertyValue $x.GetMute() -Force } catch { $x | Add-Member -NotePropertyName AwalMute -NotePropertyValue $false -Force }
+        }
 
         $daftar = ($sesi | ForEach-Object { "$($_.Nama)($($_.Pid))=$([math]::Round($_.Awal*100))%" }) -join ", "
         Tulis-Log ("sesi lain: " + $(if ($daftar) { $daftar } else { "(tidak ada)" }))
 
         if ($sesi.Count -gt 0) {
-            $langkah = [math]::Max([int][math]::Floor([double]$DownMs / 25), 4)
-            $jeda = [math]::Max([int][math]::Floor([double]$DownMs / $langkah), 1)
             $jam = [Diagnostics.Stopwatch]::StartNew()
+            $jumlah = 0
+            $mode = if ($Mute -eq 1) { "mute total" } else { "level $([math]::Round($Level*100))%" }
 
-            for ($i = 1; $i -le $langkah; $i++) {
-                $rasio = $i / $langkah
-                foreach ($s in $sesi) {
-                    if ($s.Lepas) { continue }
-                    try {
-                        $dari = $s.Awal
-                        $ke = $s.Awal * $Level
-                        $s.Set([float]($dari + ($ke - $dari) * $rasio))
-                    } catch {
-                        if (-not $script:galatSesi) { $script:galatSesi = $_.Exception.Message; Tulis-Log ("gagal set volume: " + $_.Exception.Message) }
-                        $s.Lepas = $true
-                    }
-                }
-                Start-Sleep -Milliseconds $jeda
-            }
             foreach ($s in $sesi) {
-                if (-not $s.Lepas) {
-                    try { $s.Set([float]($s.Awal * $Level)) } catch { }
+                if ($s.Lepas) { continue }
+                try {
+                    if ($Mute -eq 1) {
+                        # Volume 0 dulu, baru mute: saat nanti di-unmute tidak ada "ledakan" suara.
+                        $s.Set([float]0)
+                        $s.SetMute($true)
+                    } else {
+                        $s.Set([float]($s.Awal * $Level))
+                    }
+                    $jumlah++
+                } catch {
+                    $s.Lepas = $true
+                    Tulis-Log ("gagal ducking: " + $_.Exception.Message)
                 }
             }
+
             $jam.Stop()
-            Tulis-Log ("turun selesai: {0} sesi, {1} ms" -f @($sesi | Where-Object { -not $_.Lepas }).Count, $jam.ElapsedMilliseconds)
-            $duckAktif = $true
+            Tulis-Log ("ducking: {0} sesi {1}, {2} ms" -f $jumlah, $mode, $jam.ElapsedMilliseconds)
+            $duckAktif = $jumlah -gt 0
         } else {
             Tulis-Log "tidak ada sesi aplikasi lain, ducking dilewati"
         }
@@ -266,22 +282,34 @@ Tulis-Log ("audio selesai {0} ms" -f $sw.ElapsedMilliseconds)
 
 if ($duckAktif) {
     try {
+        $aktif = @($sesi | Where-Object { -not $_.Lepas })
+
+        # Tahap 1: kembalikan ke volume 0 dulu (aman saat unmute), lalu buka mute.
+        foreach ($s in $aktif) {
+            try { $s.Set([float]0) } catch { $s.Lepas = $true }
+        }
+        foreach ($s in $aktif) {
+            if ($s.Lepas) { continue }
+            if ($Mute -eq 1 -and -not $s.AwalMute) {
+                try { $s.SetMute($false) } catch { }
+            }
+        }
+
+        # Tahap 2: naik perlahan dari 0 ke volume aslinya.
         $langkah = [math]::Max([int][math]::Floor([double]$UpMs / 70), 8)
         $jeda = [math]::Max([int][math]::Floor([double]$UpMs / $langkah), 1)
         $jam = [Diagnostics.Stopwatch]::StartNew()
 
         for ($i = 1; $i -le $langkah; $i++) {
             $rasio = $i / $langkah
-            foreach ($s in $sesi) {
+            foreach ($s in $aktif) {
                 if ($s.Lepas) { continue }
-                try {
-                    $dari = $s.Awal * $Level
-                    $s.Set([float]($dari + ($s.Awal - $dari) * $rasio))
-                } catch { $s.Lepas = $true }
+                try { $s.Set([float]($s.Awal * $rasio)) } catch { $s.Lepas = $true }
             }
             Start-Sleep -Milliseconds $jeda
         }
-        foreach ($s in $sesi) {
+
+        foreach ($s in $aktif) {
             if ($s.Lepas) { continue }
             try { $s.Set([float]$s.Awal) } catch { }
         }
@@ -290,7 +318,7 @@ if ($duckAktif) {
     } catch {
         foreach ($s in $sesi) {
             if ($s.Lepas) { continue }
-            try { $s.Set([float]$s.Awal) } catch { }
+            try { $s.Set([float]$s.Awal); if ($Mute -eq 1 -and -not $s.AwalMute) { $s.SetMute($false) } } catch { }
         }
         Tulis-Log ("pemulihan bermasalah: " + $_.Exception.Message)
     }
