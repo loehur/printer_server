@@ -95,11 +95,18 @@ def wsola(x, rate, sr, frame_ms=32.0, tol_ms=10.0):
     return out[:n_out].astype(np.float32)
 
 
-def pitch_shift(x, sr, factor):
-    """Naikkan pitch `factor` kali dengan tempo (durasi) dipertahankan."""
+def pitch_shift(x, sr, factor, stretch="none"):
+    """Naikkan pitch `factor` kali.
+
+    stretch="none"  : hanya resample — pitch naik DAN tempo ikut naik (bersih, tanpa artefak).
+    stretch="wsola" : tempo dikembalikan (durasi tetap) tapi rawan artefak metalik.
+    """
     if abs(factor - 1.0) < 1e-3:
         return x
-    return wsola(resample(x, factor), 1.0 / factor if factor else 1.0, sr)
+    y = resample(x, factor)
+    if stretch == "wsola":
+        y = wsola(y, 1.0 / factor, sr)
+    return y
 
 
 # ---------- filter ----------
@@ -120,6 +127,15 @@ def highpass(x, sr, freq, q=0.707):
     alpha = np.sin(w0) / (2 * q)
     cw = np.cos(w0)
     b = [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2]
+    a = [1 + alpha, -2 * cw, 1 - alpha]
+    return biquad(x, np.array(b) / a[0], np.array(a) / a[0])
+
+
+def lowpass(x, sr, freq, q=0.707):
+    w0 = 2 * np.pi * freq / sr
+    alpha = np.sin(w0) / (2 * q)
+    cw = np.cos(w0)
+    b = [(1 - cw) / 2, 1 - cw, (1 - cw) / 2]
     a = [1 + alpha, -2 * cw, 1 - alpha]
     return biquad(x, np.array(b) / a[0], np.array(a) / a[0])
 
@@ -175,14 +191,50 @@ def flanger(x, sr, depth_ms=2.0, rate_hz=0.5, mix=0.35):
     return out
 
 
+# ---------- efek kasir "cring" ----------
+
+def kaching(sr, dur=0.42):
+    """Bunyi mesin kasir: klik laci + dua denting logam (tanpa file eksternal)."""
+    n = int(sr * dur)
+    t = np.arange(n) / sr
+    out = np.zeros(n, dtype=np.float32)
+
+    # 1) klik laci: noise pendek yang difilter
+    klik_n = int(sr * 0.05)
+    noise = np.random.default_rng(7).normal(0, 1, klik_n).astype(np.float32)
+    env = np.exp(-np.linspace(0, 12, klik_n))
+    klik = highpass(noise * env, sr, 1800)
+    out[:klik_n] += klik * 0.55
+
+    # 2) dua denting (bell) — nada dasar + partial logam
+    for start_s, base, gain in ((0.045, 2093.0, 0.5), (0.135, 2637.0, 0.42)):
+        s = int(sr * start_s)
+        m = min(int(sr * 0.30), n - s)
+        if m <= 0:
+            continue
+        tt = np.arange(m) / sr
+        tone = (np.sin(2 * np.pi * base * tt)
+                + 0.45 * np.sin(2 * np.pi * base * 2.41 * tt)
+                + 0.22 * np.sin(2 * np.pi * base * 3.87 * tt))
+        tone *= np.exp(-tt * 11.0) * gain
+        out[s:s + m] += tone.astype(np.float32)
+
+    peak = float(np.abs(out).max())
+    if peak > 0:
+        out = out / peak
+    return out.astype(np.float32)
+
+
 # ---------- pipeline ----------
 
-def process(x, sr, style, pitch):
+def process(x, sr, style, pitch, stretch="none", intro=False, intro_gain=0.75, smooth_hz=0.0):
     x = x / (np.abs(x).max() + 1e-9) * 0.9        # normalisasi awal
-    y = pitch_shift(x, sr, pitch)
+    y = pitch_shift(x, sr, pitch, stretch)
     y = highpass(y, sr, 110)
     y = shelf(y, sr, 260, -3.0, high=False)       # kurangi "ngebas"
-    y = shelf(y, sr, 3000, 5.0, high=True)        # tambah kecerahan
+    y = shelf(y, sr, 3000, 4.0, high=True)        # tambah kecerahan
+    if smooth_hz and smooth_hz > 0:               # buang gesekan/harsh di ujung atas
+        y = lowpass(y, sr, smooth_hz)
 
     if style == "robot_ring":
         y = ring_mod(y, sr, 55, mix=1.0)
@@ -196,6 +248,13 @@ def process(x, sr, style, pitch):
         raise ValueError(f"style tidak dikenal: {style}")
 
     y = y / (np.abs(y).max() + 1e-9) * 0.92
+
+    if intro:
+        cring = kaching(sr) * float(intro_gain)
+        jeda = np.zeros(int(sr * 0.06), dtype=np.float32)
+        y = np.concatenate([cring, jeda, y]).astype(np.float32)
+        y = y / (np.abs(y).max() + 1e-9) * 0.92
+
     return y.astype(np.float32)
 
 
@@ -205,10 +264,14 @@ def main():
     ap.add_argument("--out", dest="dst", required=True)
     ap.add_argument("--style", default="ceria")
     ap.add_argument("--pitch", type=float, default=1.20)
+    ap.add_argument("--stretch", default="none", choices=["none", "wsola"])
+    ap.add_argument("--intro", action="store_true", help="prepend bunyi kasir 'cring'")
+    ap.add_argument("--intro-gain", type=float, default=0.75)
+    ap.add_argument("--smooth", type=float, default=0.0, help="lowpass Hz, 0 = mati")
     args = ap.parse_args()
 
     x, sr = read_wav(args.src)
-    y = process(x, sr, args.style, args.pitch)
+    y = process(x, sr, args.style, args.pitch, args.stretch, args.intro, args.intro_gain, args.smooth)
     write_wav(args.dst, y, sr)
     print(f"{args.style}: {len(x) / sr:.2f}s -> {len(y) / sr:.2f}s @ {sr} Hz")
 

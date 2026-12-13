@@ -8,7 +8,7 @@
  *
  * Pemakaian:
  *   const tts = require("./tts");
- *   await tts.speak("Diterima QRIS seratus dua puluh lima ribu rupiah.");
+ *   await tts.speak("Terima QRIS seratus dua puluh lima ribu rupiah.");
  *   await tts.speakPayment({ total: 125000, metode: "QRIS" });
  *
  * Setelan lewat environment (opsional):
@@ -34,11 +34,22 @@ const TMP_DIR = path.join(os.tmpdir(), "printer-server-tts");
 const PYTHON_EXE = path.join(ROOT, "piper", ".venv", "Scripts", "python.exe");
 const DSP_SCRIPT = path.join(ROOT, "tts_dsp.py");
 
-// 1.0 = kecepatan normal; 0.76 = noticeably lebih cepat.
-const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 0.76);
-// Gaya suara: ceria (pitch +20% & EQ), atau varian robot.
+// 1.0 = kecepatan normal; 1.20 = pelan-natural (varian X2, disukai user).
+const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 1.2);
+// Gaya suara: ceria (pitch naik & EQ), atau varian robot.
 const STYLE = String(process.env.TTS_STYLE || "ceria").trim();
-const PITCH = Number(process.env.TTS_PITCH || 1.2);
+const PITCH = Number(process.env.TTS_PITCH || 1.1);
+// Noise generator Piper diturunkan supaya suara tidak "gemetar" (0.667/0.8 = bawaan).
+const NOISE_SCALE = Number(process.env.TTS_NOISE_SCALE || 0.4);
+const NOISE_W = Number(process.env.TTS_NOISE_W || 0.55);
+// Lowpass di ujung atas untuk membuang gesekan hasil resampling (0 = mati).
+const SMOOTH_HZ = Number(process.env.TTS_SMOOTH || 8000);
+// Bunyi kasir "cring" sebelum kalimat.
+const INTRO = String(process.env.TTS_INTRO || "1") !== "0";
+const INTRO_GAIN = Number(process.env.TTS_INTRO_GAIN || 0.75);
+// Piper harus bicara lebih lambat sebesar faktor pitch, karena DSP hanya
+// meng-resample (tanpa time-stretch) agar tidak muncul artefak metalik.
+const PIPER_LENGTH_SCALE = LENGTH_SCALE * PITCH;
 // Cara ucap nama metode (model tidak selalu benar membaca singkatan).
 const LABEL = {
   qris: process.env.TTS_SAY_QRIS || "QRIS",
@@ -105,13 +116,13 @@ function buildPaymentSpeech({ total, metode, nama, cabang, kembalian } = {}) {
 
   // Dibuat pendek: makin pendek kalimat, makin cepat kasir mendengar konfirmasinya.
   if (total !== undefined && total !== null && total !== "") {
-    let kalimat = `Diterima ${metodeKata ? `${metodeKata} ` : ""}${rupiah(total)}`;
+    let kalimat = `Terima ${metodeKata ? `${metodeKata} ` : ""}${rupiah(total)}`;
     if (kembalian !== undefined && Number(kembalian) > 0) {
       kalimat += `, kembalian ${rupiah(kembalian)}`;
     }
     bagian.push(kalimat);
   } else {
-    bagian.push("Diterima pembayaran");
+    bagian.push("Pembayaran diterima");
   }
 
   if (ada(nama)) bagian.push(`Terima kasih ${nama}`);
@@ -143,8 +154,13 @@ let lastResult = null;
 /** Jalankan piper untuk menghasilkan WAV. */
 function synthesize(teks, file) {
   return new Promise((resolve, reject) => {
-    const args = ["-m", PIPER_MODEL, "-f", file];
-    if (LENGTH_SCALE !== 1.0) args.push("--length_scale", String(LENGTH_SCALE));
+    const args = [
+      "-m", PIPER_MODEL,
+      "-f", file,
+      "--length_scale", String(PIPER_LENGTH_SCALE),
+      "--noise_scale", String(NOISE_SCALE),
+      "--noise_w_scale", String(NOISE_W),
+    ];
 
     const p = spawn(PIPER_EXE, args, { windowsHide: true });
     let stderr = "";
@@ -164,7 +180,15 @@ function synthesize(teks, file) {
 /** Olah WAV: pitch + EQ (+ efek robot) lewat tts_dsp.py. */
 function shape(src, dst) {
   return new Promise((resolve, reject) => {
-    const args = [DSP_SCRIPT, "--in", src, "--out", dst, "--style", STYLE, "--pitch", String(PITCH)];
+    const args = [
+      DSP_SCRIPT,
+      "--in", src,
+      "--out", dst,
+      "--style", STYLE,
+      "--pitch", String(PITCH),
+      "--smooth", String(SMOOTH_HZ),
+    ];
+    if (INTRO) args.push("--intro", "--intro-gain", String(INTRO_GAIN));
     const p = spawn(PYTHON_EXE, args, { windowsHide: true });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
@@ -247,8 +271,14 @@ function status() {
     piper: PIPER_EXE,
     model_path: PIPER_MODEL,
     length_scale: LENGTH_SCALE,
+    piper_length_scale: PIPER_LENGTH_SCALE,
     style: STYLE,
     pitch: PITCH,
+    noise_scale: NOISE_SCALE,
+    noise_w: NOISE_W,
+    smooth_hz: SMOOTH_HZ,
+    intro: INTRO,
+    intro_gain: INTRO_GAIN,
     label: LABEL,
     last: lastResult,
   };
