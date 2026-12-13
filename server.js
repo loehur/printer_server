@@ -9,6 +9,7 @@ const {
 } = require("./print-cmd");
 const tts = require("./tts");
 const setupPrinter = require("./printer_setup");
+const rawqueue = require("./rawqueue");
 
 const app = express();
 const PORT = 3000;
@@ -97,6 +98,8 @@ app.post("/print", async (req, res) => {
           type: "qrcode",
           data: qrData,
           port: PORT_NAME,
+        cetak: rawqueue.status(),
+          cetak: rawqueue.status(),
         },
       });
     }
@@ -147,6 +150,7 @@ app.post("/print", async (req, res) => {
         margin_top: margin_top,
         feed_lines: feed_lines,
         port: PORT_NAME,
+        cetak: rawqueue.status(),
       },
     });
   } catch (error) {
@@ -198,6 +202,7 @@ app.post("/printqr", async (req, res) => {
         margin_top: margin_top,
         feed_lines: feed_lines,
         port: PORT_NAME,
+        cetak: rawqueue.status(),
       },
     });
   } catch (error) {
@@ -253,6 +258,7 @@ app.get("/health", (req, res) => {
     status: "ok",
     timestamp: new Date().toISOString(),
     port: PORT_NAME,
+    cetak: rawqueue.status(),
   });
 });
 

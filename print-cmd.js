@@ -2,6 +2,7 @@ const { exec } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const QRCode = require("qrcode");
+const rawqueue = require("./rawqueue");
 
 // ==================== KONFIGURASI ====================
 // Default values (dipakai jika config.local.js tidak ada)
@@ -30,6 +31,15 @@ if (fs.existsSync(configPath)) {
 // Merge config (local override default)
 const config = { ...DEFAULT_CONFIG, ...localConfig };
 const { PORT_NAME, LINE_WIDTH, PRINT_TIMEOUT, LINE_SPACING, MAX_QR_LENGTH, QR_SIZE, QR_ERROR_LEVEL } = config;
+// Tentukan jalur cetak sekali di awal (COM atau queue Windows/mode RAW)
+const modeCetak = rawqueue.pilihMode(config);
+if (modeCetak === "queue") {
+  const st = rawqueue.status();
+  console.log(`✓ Cetak lewat queue Windows '${st.queue}' (mode RAW) - ${st.alasan}`);
+} else {
+  const st = rawqueue.status();
+  console.log(`✓ Cetak lewat ${PORT_NAME} (COM) - ${st.alasan}`);
+}
 // =====================================================
 
 // Fungsi helper untuk memproses tag <td> menjadi kolom
@@ -188,7 +198,7 @@ function print(text, margin_top = 0, feed_lines = 0) {
       );
 
       // Copy file ke COM port menggunakan CMD (copy /b lebih reliable untuk binary)
-      const command = `copy /b "${tempFile}" ${PORT_NAME}`;
+      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`📄 Mencetak ${text.split("\n").length} baris...`);
       console.log(`   Menjalankan: ${command}`);
@@ -290,7 +300,7 @@ async function printQRCode(data) {
       fs.writeFileSync(tempFile, qrCommands, { encoding: "binary" });
 
       // Copy file ke COM port
-      const command = `type "${tempFile}" > ${PORT_NAME}`;
+      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`   Menjalankan ESC/POS QR Code command...`);
       console.log(`   Timeout: ${PRINT_TIMEOUT / 1000} detik`);
@@ -404,7 +414,7 @@ async function printQRWithText(
       fs.writeFileSync(tempFile, commands, { encoding: "binary" });
 
       // Copy ke COM port
-      const command = `type "${tempFile}" > ${PORT_NAME}`;
+      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`   QR: ${qrData.substring(0, 30)}...`);
       if (text) console.log(`   Text: ${text.substring(0, 50)}...`);
@@ -495,7 +505,7 @@ async function testQRCapability() {
       fs.writeFileSync(tempFile, testCommands, { encoding: "binary" });
 
       // Copy ke COM port
-      const command = `type "${tempFile}" > ${PORT_NAME}`;
+      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`   Test data: "${testData}"`);
       console.log(`   Mengirim test QR ke ${PORT_NAME}...`);
