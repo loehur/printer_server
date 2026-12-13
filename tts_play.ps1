@@ -1,43 +1,58 @@
-# tts_play.ps1 — putar WAV notifikasi sambil mengecilkan volume sistem.
+# tts_play.ps1 — putar WAV notifikasi sambil mengecilkan audio aplikasi lain.
 #
-# Pola: turun cepat tapi halus (fade), lalu naik kembali perlahan setelah audio
-# selesai. Tidak menambah file/dependency apa pun (interop COM disusun saat jalan).
+# Yang dikecilkan adalah volume SESI APLIKASI LAIN (Chrome/Spotify/YouTube), bukan
+# volume master, sehingga notifikasi kita tetap terdengar penuh.
+# Pola: turun cepat tapi halus, lalu naik kembali perlahan setelah audio selesai.
 #
 # Parameter:
-#   -Wav       path file WAV 16-bit PCM
-#   -Duck      1 = aktifkan ducking, 0 = putar biasa
-#   -Level     target volume relatif terhadap volume awal (0.35 = 35%)
-#   -DownMs    durasi fade turun (default 200 ms)
-#   -UpMs      durasi fade naik kembali (default 1600 ms)
-#   -LogFile   opsional: catat jejak volume (untuk uji)
+#   -Wav     path WAV 16-bit PCM
+#   -Duck    1 = aktifkan ducking sesi lain, 0 = putar biasa
+#   -Level   target relatif volume sesi lain (0.30 = 30% dari volume mereka)
+#   -DownMs  durasi fade turun (default 220 ms)
+#   -UpMs    durasi fade naik kembali (default 1500 ms)
+#   -LogFile opsional: catat jejak (untuk uji/diagnosa)
 
 param(
     [Parameter(Mandatory = $true)][string]$Wav,
     [int]$Duck = 1,
-    [double]$Level = 0.35,
-    [int]$DownMs = 200,
-    [int]$UpMs = 1600,
+    [double]$Level = 0.30,
+    [int]$DownMs = 220,
+    [int]$UpMs = 1500,
     [string]$LogFile = ""
 )
 
 $ErrorActionPreference = "Stop"
 
+function Tulis-Log([string]$teks) {
+    if ($LogFile -ne "") {
+        "$((Get-Date).ToString('HH:mm:ss.fff')) $teks" | Out-File -Append -Encoding utf8 $LogFile
+    }
+}
+
 $code = @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-class MMDeviceEnumeratorComObject { }
+public class MMDeviceEnumeratorComObject { }
 
 [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDeviceEnumerator
+public interface IMMDeviceEnumerator
 {
-    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
     [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
 }
 
+[ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDeviceCollection
+{
+    [PreserveSig] int GetCount(out uint count);
+    [PreserveSig] int Item(uint index, out IMMDevice device);
+}
+
 [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDevice
+public interface IMMDevice
 {
     [PreserveSig] int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams,
                                [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
@@ -46,8 +61,65 @@ interface IMMDevice
     [PreserveSig] int GetState(out int pdwState);
 }
 
+[ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioSessionManager2
+{
+    [PreserveSig] int GetAudioSessionControl(IntPtr pGuid, int flags, out IntPtr ctrl);
+    [PreserveSig] int GetSimpleAudioVolume(IntPtr pGuid, int flags, out IntPtr vol);
+    [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator enumerator);
+}
+
+[ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioSessionEnumerator
+{
+    [PreserveSig] int GetCount(out int count);
+    [PreserveSig] int GetSession(int index, out IAudioSessionControl control);
+}
+
+[ComImport, Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioSessionControl
+{
+    [PreserveSig] int GetState(out int state);
+    [PreserveSig] int GetDisplayName(out IntPtr name);
+    [PreserveSig] int SetDisplayName(string name, Guid ctx);
+    [PreserveSig] int GetIconPath(out IntPtr path);
+    [PreserveSig] int SetIconPath(string path, Guid ctx);
+    [PreserveSig] int GetGroupingParam(out Guid gp);
+    [PreserveSig] int SetGroupingParam(ref Guid gp, Guid ctx);
+    [PreserveSig] int RegisterAudioSessionNotification(IntPtr cb);
+    [PreserveSig] int UnregisterAudioSessionNotification(IntPtr cb);
+}
+
+[ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioSessionControl2
+{
+    [PreserveSig] int GetState(out int state);
+    [PreserveSig] int GetDisplayName(out IntPtr name);
+    [PreserveSig] int SetDisplayName(string name, Guid ctx);
+    [PreserveSig] int GetIconPath(out IntPtr path);
+    [PreserveSig] int SetIconPath(string path, Guid ctx);
+    [PreserveSig] int GetGroupingParam(out Guid gp);
+    [PreserveSig] int SetGroupingParam(ref Guid gp, Guid ctx);
+    [PreserveSig] int RegisterAudioSessionNotification(IntPtr cb);
+    [PreserveSig] int UnregisterAudioSessionNotification(IntPtr cb);
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    [PreserveSig] int GetProcessId(out uint pid);
+    [PreserveSig] int IsSystemSoundsSession();
+    [PreserveSig] int SetDuckingPreference(bool optOut);
+}
+
+[ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ISimpleAudioVolume
+{
+    [PreserveSig] int SetMasterVolume(float level, Guid ctx);
+    [PreserveSig] int GetMasterVolume(out float level);
+    [PreserveSig] int SetMute(bool mute, Guid ctx);
+    [PreserveSig] int GetMute(out bool mute);
+}
+
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioEndpointVolume
+public interface IAudioEndpointVolume
 {
     [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
     [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
@@ -58,73 +130,128 @@ interface IAudioEndpointVolume
     [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
 }
 
-public static class Volume
+public class SesiAudio
 {
-    private static IAudioEndpointVolume Endpoint()
-    {
-        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
-        IMMDevice device;
-        int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
-        if (hr != 0) throw new Exception("GetDefaultAudioEndpoint 0x" + hr.ToString("X8"));
-        var iid = typeof(IAudioEndpointVolume).GUID;
-        object o;
-        hr = device.Activate(ref iid, 23, IntPtr.Zero, out o);
-        if (hr != 0) throw new Exception("Activate 0x" + hr.ToString("X8"));
-        return (IAudioEndpointVolume)o;
-    }
+    public ISimpleAudioVolume Volume;
+    public uint Pid;
+    public string Nama;
+    public float Awal;
+    public bool Lepas;
 
-    public static float Get()
-    {
-        float level;
-        int hr = Endpoint().GetMasterVolumeLevelScalar(out level);
-        if (hr != 0) throw new Exception("Get 0x" + hr.ToString("X8"));
-        return level;
-    }
-
-    public static void Set(float level)
+    // Dipanggil dari PowerShell: interop langsung ke field interface gagal
+    // (PowerShell melihatnya sebagai __ComObject), jadi sediakan method.
+    public void Set(float level)
     {
         if (level < 0f) level = 0f;
         if (level > 1f) level = 1f;
-        int hr = Endpoint().SetMasterVolumeLevelScalar(level, Guid.Empty);
-        if (hr != 0) throw new Exception("Set 0x" + hr.ToString("X8"));
+        int hr = Volume.SetMasterVolume(level, Guid.Empty);
+        if (hr != 0) throw new Exception("SetMasterVolume 0x" + hr.ToString("X8"));
     }
 }
+
+public static class Audio
+{
+    private static IAudioSessionManager2 Manager()
+    {
+        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDevice device;
+        int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);   // eRender, eMultimedia
+        if (hr != 0) throw new Exception("GetDefaultAudioEndpoint 0x" + hr.ToString("X8"));
+        var iid = typeof(IAudioSessionManager2).GUID;
+        object o;
+        hr = device.Activate(ref iid, 23, IntPtr.Zero, out o);
+        if (hr != 0) throw new Exception("Activate 0x" + hr.ToString("X8"));
+        return (IAudioSessionManager2)o;
+    }
+
+    public static float MasterLevel()
+    {
+        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDevice device;
+        enumerator.GetDefaultAudioEndpoint(0, 1, out device);
+        var iid = typeof(IAudioEndpointVolume).GUID;
+        object o;
+        device.Activate(ref iid, 23, IntPtr.Zero, out o);
+        float level;
+        ((IAudioEndpointVolume)o).GetMasterVolumeLevelScalar(out level);
+        return level;
+    }
+
+    public static List<SesiAudio> Sessions()
+    {
+        var hasil = new List<SesiAudio>();
+        var mgr = Manager();
+        IAudioSessionEnumerator ses;
+        mgr.GetSessionEnumerator(out ses);
+        int count; ses.GetCount(out count);
+
+        for (int i = 0; i < count; i++)
+        {
+            IAudioSessionControl ctl;
+            ses.GetSession(i, out ctl);
+            var ctl2 = (IAudioSessionControl2)ctl;
+            uint pid; ctl2.GetProcessId(out pid);
+            int st; ctl2.GetState(out st);
+            if (st != 1 && st != 2) continue;      // hanya sesi aktif / sedang jalan
+
+            var vol = (ISimpleAudioVolume)ctl;
+            float v; vol.GetMasterVolume(out v);
+
+            string nama = "?";
+            try { nama = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+
+            hasil.Add(new SesiAudio { Volume = vol, Pid = pid, Nama = nama, Awal = v, Lepas = false });
+        }
+        return hasil;
+    }
+}
+
 '@
 
-function Tulis-Log([string]$teks) {
-    if ($LogFile -ne "") {
-        "$((Get-Date).ToString('HH:mm:ss.fff')) $teks" | Out-File -Append -Encoding utf8 $LogFile
-    }
-}
-
-$player = New-Object Media.SoundPlayer $Wav
+$sesi = @()
 $duckAktif = $false
-$awal = 0.0
-$target = 0.0
+$player = New-Object Media.SoundPlayer $Wav
 
 if ($Duck -eq 1) {
     try {
         Add-Type -TypeDefinition $code -Language CSharp
-        $awal = [double][Volume]::Get()
-        # Jangan pernah menaikkan volume: kalau volume awal sudah kecil, target ikut kecil.
-        $target = [math]::Min($awal, [math]::Max($awal * $Level, 0.02))
-        Tulis-Log ("awal={0:P0} target={1:P0} downMs={2} upMs={3}" -f $awal, $target, $DownMs, $UpMs)
+        $semua = [Audio]::Sessions()
+        # Lewati sesi milik proses ini sendiri dan system sounds (pid 0).
+        $sesi = @($semua | Where-Object { $_.Pid -ne 0 -and $_.Pid -ne $PID -and $_.Awal -gt 0.01 })
 
-        if ($target -lt ($awal - 0.02)) {
+        $daftar = ($sesi | ForEach-Object { "$($_.Nama)($($_.Pid))=$([math]::Round($_.Awal*100))%" }) -join ", "
+        Tulis-Log ("sesi lain: " + $(if ($daftar) { $daftar } else { "(tidak ada)" }))
+
+        if ($sesi.Count -gt 0) {
             $langkah = [math]::Max([int][math]::Floor([double]$DownMs / 25), 4)
-            $jeda = [int][math]::Floor([double]$DownMs / $langkah)
-            if ($jeda -lt 1) { $jeda = 1 }
+            $jeda = [math]::Max([int][math]::Floor([double]$DownMs / $langkah), 1)
             $jam = [Diagnostics.Stopwatch]::StartNew()
+
             for ($i = 1; $i -le $langkah; $i++) {
-                $v = $awal + ($target - $awal) * ($i / $langkah)
-                [Volume]::Set([float]$v)
+                $rasio = $i / $langkah
+                foreach ($s in $sesi) {
+                    if ($s.Lepas) { continue }
+                    try {
+                        $dari = $s.Awal
+                        $ke = $s.Awal * $Level
+                        $s.Set([float]($dari + ($ke - $dari) * $rasio))
+                    } catch {
+                        if (-not $script:galatSesi) { $script:galatSesi = $_.Exception.Message; Tulis-Log ("gagal set volume: " + $_.Exception.Message) }
+                        $s.Lepas = $true
+                    }
+                }
                 Start-Sleep -Milliseconds $jeda
             }
+            foreach ($s in $sesi) {
+                if (-not $s.Lepas) {
+                    try { $s.Set([float]($s.Awal * $Level)) } catch { }
+                }
+            }
             $jam.Stop()
-            Tulis-Log ("turun selesai: {0:P0} dalam {1} ms" -f $target, $jam.ElapsedMilliseconds)
+            Tulis-Log ("turun selesai: {0} sesi, {1} ms" -f @($sesi | Where-Object { -not $_.Lepas }).Count, $jam.ElapsedMilliseconds)
             $duckAktif = $true
         } else {
-            Tulis-Log "volume sudah rendah, ducking dilewati"
+            Tulis-Log "tidak ada sesi aplikasi lain, ducking dilewati"
         }
     } catch {
         Tulis-Log ("ducking gagal: " + $_.Exception.Message)
@@ -139,27 +266,32 @@ Tulis-Log ("audio selesai {0} ms" -f $sw.ElapsedMilliseconds)
 
 if ($duckAktif) {
     try {
-        # Naik perlahan dari volume saat ini (bisa saja kasir mengubahnya di tengah)
-        $kini = [Volume]::Get()
-        if ($UpMs -le 0) {
-            [Volume]::Set([float]$awal)
-            Tulis-Log ("pulih langsung: {0:P0}" -f $awal)
-        } else {
-            $langkah = [math]::Max([int][math]::Floor([double]$UpMs / 70), 8)
-            $jeda = [int][math]::Floor([double]$UpMs / $langkah)
-            if ($jeda -lt 1) { $jeda = 1 }
-            $jam = [Diagnostics.Stopwatch]::StartNew()
-            for ($i = 1; $i -le $langkah; $i++) {
-                $v = $kini + ($awal - $kini) * ($i / $langkah)
-                [Volume]::Set([float]$v)
-                Start-Sleep -Milliseconds $jeda
+        $langkah = [math]::Max([int][math]::Floor([double]$UpMs / 70), 8)
+        $jeda = [math]::Max([int][math]::Floor([double]$UpMs / $langkah), 1)
+        $jam = [Diagnostics.Stopwatch]::StartNew()
+
+        for ($i = 1; $i -le $langkah; $i++) {
+            $rasio = $i / $langkah
+            foreach ($s in $sesi) {
+                if ($s.Lepas) { continue }
+                try {
+                    $dari = $s.Awal * $Level
+                    $s.Set([float]($dari + ($s.Awal - $dari) * $rasio))
+                } catch { $s.Lepas = $true }
             }
-            [Volume]::Set([float]$awal)
-            $jam.Stop()
-            Tulis-Log ("pulih selesai: {0:P0} dalam {1} ms" -f $awal, $jam.ElapsedMilliseconds)
+            Start-Sleep -Milliseconds $jeda
         }
+        foreach ($s in $sesi) {
+            if ($s.Lepas) { continue }
+            try { $s.Set([float]$s.Awal) } catch { }
+        }
+        $jam.Stop()
+        Tulis-Log ("pulih selesai: {0} ms" -f $jam.ElapsedMilliseconds)
     } catch {
-        try { [Volume]::Set([float]$awal) } catch { }
+        foreach ($s in $sesi) {
+            if ($s.Lepas) { continue }
+            try { $s.Set([float]$s.Awal) } catch { }
+        }
         Tulis-Log ("pemulihan bermasalah: " + $_.Exception.Message)
     }
 }

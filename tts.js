@@ -3,7 +3,8 @@
  *
  * Engine : Piper (rhasspy/piper) — MIT, jalan di CPU, tanpa internet.
  * Model  : id_ID-news_tts-medium (suara perempuan, 22.05 kHz) — MIT.
- * DSP    : tts_dsp.py (numpy) — pitch +20%, bass dipotong, treble dinaikkan.
+ * DSP    : tts_dsp.py (numpy) — pitch +EQ, cring kasir opsional.
+ * Ducking: tts_play.ps1 — volume aplikasi lain dikecilkan saat notifikasi berbunyi.
  * Player : Windows Media.SoundPlayer (WAV 16-bit PCM) lewat PowerShell.
  *
  * Pemakaian:
@@ -63,11 +64,12 @@ const SMOOTH_HZ = Number(process.env.TTS_SMOOTH || 8000);
 // Bunyi kasir "cring" sebelum kalimat.
 const INTRO = String(process.env.TTS_INTRO || "1") !== "0";
 const INTRO_GAIN = Number(process.env.TTS_INTRO_GAIN || 0.75);
-// Ducking volume: turun cepat (halus), naik kembali perlahan. 0 MB, tanpa dependency.
+// Ducking: volume APLIKASI LAIN (Chrome/YouTube/Spotify) dikecilkan, bukan volume
+// master — supaya notifikasi kita tetap terdengar penuh.
 const DUCK = String(process.env.TTS_DUCK || "1") !== "0";
-const DUCK_LEVEL = Number(process.env.TTS_DUCK_LEVEL || 0.35);
-const DUCK_DOWN_MS = Number(process.env.TTS_DUCK_DOWN_MS || 200);
-const DUCK_UP_MS = Number(process.env.TTS_DUCK_UP_MS || 1600);
+const DUCK_LEVEL = Number(process.env.TTS_DUCK_LEVEL || 0.30);
+const DUCK_DOWN_MS = Number(process.env.TTS_DUCK_DOWN_MS || 220);
+const DUCK_UP_MS = Number(process.env.TTS_DUCK_UP_MS || 1500);
 const DUCK_LOG = process.env.TTS_DUCK_LOG || "";
 const PLAY_SCRIPT = path.join(ROOT, "tts_play.ps1");
 // Piper harus bicara lebih lambat sebesar faktor pitch, karena DSP hanya
