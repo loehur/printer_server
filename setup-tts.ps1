@@ -39,10 +39,53 @@ function Salin-DllRuntime {
     }
 }
 
+# Jalankan python lewat cmd /c: kalau dipanggil langsung, PowerShell 5.1 mengubah
+# tulisan python ke stderr menjadi NativeCommandError dan skrip berhenti di tengah
+# jalan (itu sebab "setup keluar dengan kode 1" padahal paket sudah terunduh).
+function Jalankan-Py([string]$kode) {
+    $baris = '"' + $portablePy + '" -c "' + $kode + '" 2>&1'
+    $teks = (& cmd /c $baris | Out-String).Trim()
+    return @{ kode = $LASTEXITCODE; teks = $teks }
+}
+
 function Test-Impor {
     if (-not (Test-Path $portablePy)) { return $true }
-    $out = & $portablePy -c "import piper_tts" 2>&1
-    return ($LASTEXITCODE -eq 0)
+    return ((Jalankan-Py "import piper_tts").kode -eq 0)
+}
+
+# Sebagian PC memuat DLL dari folder modul (_core) lebih dulu daripada folder python.
+# Salin juga ke sana supaya onnxruntime/numpy menemukan runtime yang benar.
+function Salin-DllKeNumpy {
+    if (-not (Test-Path $dllSumber)) { return }
+    $kandidat = @(
+        (Join-Path $piperDir "Lib\site-packages\numpy\_core"),
+        (Join-Path $piperDir "Lib\site-packages\numpy\core"),
+        (Join-Path $piperDir "Lib\site-packages\onnxruntime\capi")
+    )
+    foreach ($folder in $kandidat) {
+        if (-not (Test-Path $folder)) { continue }
+        foreach ($d in $dllWajib) {
+            $target = Join-Path $folder $d
+            $sumber = Join-Path $dllSumber $d
+            if ((Test-Path $sumber) -and -not (Test-Path $target)) {
+                Copy-Item $sumber $target -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+function Tulis-Diagnosa([string]$pesan) {
+    $berkas = Join-Path $root "piper-diagnosa.txt"
+    $baris = @()
+    $baris += "Waktu      : " + (Get-Date).ToString("s")
+    $baris += "Windows    : " + [System.Environment]::OSVersion.VersionString + " (build " + [System.Environment]::OSVersion.Version.Build + ")"
+    $baris += "64-bit OS  : " + [System.Environment]::Is64BitOperatingSystem
+    $baris += "Python     : " + $portablePy
+    $baris += "Folder     : " + $piperDir
+    $baris += "DLL bawaan : " + ((Get-ChildItem -Path $piperDir -Filter "*.dll" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", ")
+    $baris += "Pesan      : " + $pesan
+    $baris | Set-Content -Path $berkas -Encoding UTF8
+    return $berkas
 }
 
 function Test-Ready {
@@ -81,9 +124,20 @@ if ($unduhOk) {
 
     if (Test-Ready) {
         Salin-DllRuntime
-        if (-not (Test-Impor)) {
-            $err = (& $portablePy -c "import piper_tts" 2>&1 | Select-Object -Last 1)
-            Write-Host "   impor piper_tts masih gagal: $err" -ForegroundColor Yellow
+        $impor = Jalankan-Py "import piper_tts"
+        if ($impor.kode -ne 0) {
+            Write-Host "   impor piper_tts gagal, menyalin DLL ke folder numpy/onnxruntime ..." -ForegroundColor Yellow
+            Salin-DllKeNumpy
+            $impor = Jalankan-Py "import piper_tts"
+        }
+        if ($impor.kode -ne 0) {
+            # Jangan gagalkan seluruh pemasangan: cetak dipakai terus, hanya suara yang mati.
+            $err = ($impor.teks -split "`r?`n" | Where-Object { $_ -match "Error|error|failed|gagal" } | Select-Object -Last 1)
+            if (-not $err) { $err = ($impor.teks -split "`r?`n" | Select-Object -Last 1) }
+            $berkas = Tulis-Diagnosa $err
+            Write-Host "   mesin suara belum bisa dipakai di PC ini: $err" -ForegroundColor Yellow
+            Write-Host "   rincian disimpan di $berkas - kirimkan berkas ini untuk diperiksa." -ForegroundColor Yellow
+            exit 0
         }
         Write-Host "SELESAI (portable). Uji: buka http://localhost:3000/tts/test" -ForegroundColor Green
         exit 0
