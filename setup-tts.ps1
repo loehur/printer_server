@@ -139,6 +139,17 @@ function Test-Ready {
 
 # Ekstraksi bisa terpotong (unduhan setengah, antivirus, disk penuh). Ciri paling
 # jelas: _multiarray_umath jauh lebih kecil dari aslinya (~3,8 MB).
+# Antivirus kadang masih memindai berkas saat tar selesai, sehingga ukuran terbaca
+# kecil sesaat. Tunggu sebentar sebelum menyimpulkan paket rusak (jangan langsung
+# unduh ulang 134 MB karena salah baca).
+function Tunggu-PaketUtuh {
+    for ($i = 0; $i -lt 15; $i++) {
+        if (Test-PaketUtuh) { return $true }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
 function Test-PaketUtuh {
     $sp = Join-Path $piperDir "Lib\site-packages"
     if (-not (Test-Path $sp)) { return $false }
@@ -178,7 +189,7 @@ if ($unduhOk) {
     }
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
-    if (Test-Ready -and -not (Test-PaketUtuh)) {
+    if (Test-Ready -and -not (Tunggu-PaketUtuh)) {
         Write-Host "   paket tidak utuh (berkas numpy terpotong), mengunduh ulang ..." -ForegroundColor Yellow
         if (-not $Ulangi) {
             Remove-Item $piperDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -217,6 +228,21 @@ if ($unduhOk) {
                 }
                 Write-Host "   (DLL bawaan dikembalikan)" -ForegroundColor DarkGray
             }
+        }
+        if ($impor.kode -ne 0) {
+            # Sebagian PC/VM salah ditebak OpenBLAS saat mendeteksi CPU -> numpy gagal
+            # inisialisasi (1114). Coba beberapa nilai yang biasa menyembuhkan.
+            foreach ($ct in @("NEHALEM", "HASWELL", "SANDYBRIDGE", "PRESCOTT", "ATOM", "ZEN")) {
+                $env:OPENBLAS_CORETYPE = $ct
+                $coba = Jalankan-Py "import piper_tts"
+                if ($coba.kode -eq 0) {
+                    Set-Content -Path (Join-Path $piperDir "coretype.txt") -Value $ct -Encoding ASCII
+                    Write-Host "   berhasil dengan OPENBLAS_CORETYPE=$ct (disimpan di piper\\coretype.txt)" -ForegroundColor Green
+                    $env:OPENBLAS_CORETYPE = $null
+                    exit 0
+                }
+            }
+            $env:OPENBLAS_CORETYPE = $null
         }
         if ($impor.kode -ne 0) {
             # Jangan gagalkan seluruh pemasangan: cetak dipakai terus, hanya suara yang mati.

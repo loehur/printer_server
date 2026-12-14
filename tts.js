@@ -81,8 +81,10 @@ const PLAY_SCRIPT = path.join(ROOT, "tts_play.ps1");
 const PIPER_LENGTH_SCALE = LENGTH_SCALE * PITCH;
 // Cara ucap nama metode (model tidak selalu benar membaca singkatan).
 const LABEL = {
-  qris: process.env.TTS_SAY_QRIS || "QRIS",
-  bca: process.env.TTS_SAY_BCA || "BCA",
+  // Fonetis, sama dengan yang dipakai APK: "QRIS" dibaca mesin suara sebagai huruf
+  // Inggris (ku-er-i-es) dan "Be" sebagai kata Inggris (bi).
+  qris: process.env.TTS_SAY_QRIS || "Kris",
+  bca: process.env.TTS_SAY_BCA || "Beh Ce A",
   tunai: "tunai",
   cash: "tunai",
   transfer: "transfer",
@@ -417,6 +419,25 @@ async function repair() {
   return ensureReady();
 }
 
+// OpenBLAS menebak jenis CPU saat mulai. Di sebagian PC/VM (sering di klien tipis)
+// tebakannya salah sehingga numpy gagal inisialisasi: "DLL initialization routine
+// failed". setup-tts.ps1 mencoba beberapa nilai OPENBLAS_CORETYPE dan menyimpan
+// yang berhasil di piper/coretype.txt.
+function coretypeTerpilih() {
+  try {
+    const v = fs.readFileSync(path.join(ROOT, "piper", "coretype.txt"), "utf8").trim();
+    return v || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function envPy() {
+  const ct = coretypeTerpilih();
+  if (!ct) return process.env;
+  return { ...process.env, OPENBLAS_CORETYPE: ct };
+}
+
 /** Jalankan piper untuk menghasilkan WAV. */
 function synthesize(teks, file) {
   return new Promise((resolve, reject) => {
@@ -429,7 +450,7 @@ function synthesize(teks, file) {
       "--noise_w_scale", String(NOISE_W),
     ];
 
-    const p = spawn(piperCmd()[0], args, { windowsHide: true });
+    const p = spawn(piperCmd()[0], args, { windowsHide: true, env: envPy() });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
     p.stdout.on("data", () => {});
@@ -456,7 +477,7 @@ function shape(src, dst) {
       "--smooth", String(SMOOTH_HZ),
     ];
     if (INTRO) args.push("--intro", "--intro-gain", String(INTRO_GAIN));
-    const p = spawn(pythonForDsp(), args, { windowsHide: true });
+    const p = spawn(pythonForDsp(), args, { windowsHide: true, env: envPy() });
     let stderr = "";
     p.stderr.on("data", (d) => { stderr += d.toString(); });
     p.stdout.on("data", () => {});

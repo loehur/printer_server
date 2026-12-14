@@ -1,13 +1,31 @@
 @echo off
 cd /d "%~dp0"
+set "LOG=%~dp0start-log.txt"
 
 if "%~1"=="--after-pull" goto :main
 
+REM ============================================================
+REM Jangan jalankan file ini langsung setelah `git pull`: cmd membaca
+REM batch baris demi baris dari disk, jadi kalau pull menimpa START.bat
+REM saat sedang jalan, cmd kehilangan posisi dan jendela tertutup
+REM tanpa pesan. Karena itu kita jalankan SALINAN yang tidak berubah.
+REM ============================================================
+echo ==== %DATE% %TIME% mulai ====>>"%LOG%"
 echo Pulling latest updates from Git...
-git pull
-echo.
-REM Jalankan ulang dari disk supaya START.bat versi baru (setelah pull) ikut terpakai
-call "%~f0" --after-pull
+REM Pakai Git for Windows bila ada. Kalau PATH berisi git lain (mis. bawaan
+REM aplikasi lain yang tidak bisa menulis ke .git), pull gagal "Access is denied".
+set "GITBIN=git"
+if exist "%ProgramFiles%\Git\cmd\git.exe" set "GITBIN=%ProgramFiles%\Git\cmd\git.exe"
+"%GITBIN%" pull >>"%LOG%" 2>&1
+set "RUNNER=%~dp0_start-run.bat"
+del "%RUNNER%" >nul 2>&1
+copy /Y "%~f0" "%RUNNER%" >nul 2>&1
+if exist "%RUNNER%" (
+    call "%RUNNER%" --after-pull
+    del "%RUNNER%" >nul 2>&1
+) else (
+    call "%~f0" --after-pull
+)
 exit /b
 
 :main
@@ -56,6 +74,17 @@ goto :start
 echo Dependency npm sudah sesuai, tidak perlu install.
 
 :start
-echo Starting Print Server...
-npm start
+echo.
+echo ==== %DATE% %TIME% npm start ====>>"%LOG%"
+echo Starting Print Server... (log lengkap: start-log.txt)
+echo.
+REM Output tetap terlihat di layar DAN disimpan ke start-log.txt (UTF-8, bisa dibaca Notepad)
+npm start 2>&1 | powershell -NoProfile -Command "$input | ForEach-Object { $_ | Out-File -FilePath '%LOG%' -Encoding utf8 -Append; $_ }"
+
+echo.
+echo ========================================
+echo Server berhenti dengan kode %ERRORLEVEL%.
+echo Log: %LOG%
+echo Kirimkan start-log.txt bila server tidak mau jalan.
+echo ========================================
 pause
