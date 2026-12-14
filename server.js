@@ -438,11 +438,15 @@ Keyboard Shortcuts:
 Printer Ready!
 `);
 
-  // Mesin suara TTS sengaja TIDAK diperiksa atau dipasang otomatis di sini.
-  // Pencetakan harus langsung siap walau mesin suara belum/tidak bisa dipakai
-  // (mis. PC yang menolak numpy). Pemasangan dilakukan manual dari
-  // http://localhost:3000/printer -> tombol "Pasang / perbaiki".
-  console.log("Mesin suara: tidak diperiksa otomatis (pasang dari /printer bila perlu).");
+  // Status TTS ditampilkan sesudah banner, tanpa memasang/mengunduh apa pun.
+  // Pencetakan tetap langsung siap walau mesin suara belum ada atau rusak.
+  setImmediate(() => {
+    let siap = false;
+    try { siap = tts.piperReady(); } catch (e) { siap = false; }
+    console.log(siap
+      ? "TTS Ready (mesin suara siap dipakai)"
+      : "TTS Belum siap (jalankan PASANG-TTS.bat bila butuh suara)");
+  });
 
   // Setup keyboard input listener
   const rl = readline.createInterface({
