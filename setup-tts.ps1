@@ -156,11 +156,70 @@ function Test-PaketUtuh {
     $pyd = Get-ChildItem (Join-Path $sp "numpy\_core") -Filter "*multiarray*.pyd" -ErrorAction SilentlyContinue |
         Sort-Object Length -Descending | Select-Object -First 1
     if (-not $pyd) { return $false }
-    return ($pyd.Length -ge 2000000)
+    # Cukup pastikan berkasnya ada dan tidak kosong. Memaksa ukuran tertentu membuat
+    # PC dengan antivirus lambat dianggap "terpotong" lalu mengunduh 134 MB berulang.
+    return ($pyd.Length -gt 0)
+}
+
+# Perbaiki mesin suara yang komponennya ada tetapi gagal diimpor.
+# Urutan: salin DLL runtime -> pakai runtime Windows -> coba OPENBLAS_CORETYPE.
+# Mengembalikan $true bila akhirnya bisa diimpor.
+function Perbaiki-Tts {
+    $impor = Jalankan-Py "import piper_tts"
+    if ($impor.kode -eq 0) { return $true }
+
+    Write-Host "   impor gagal, menyalin DLL runtime ke piper\ dan folder numpy/onnxruntime ..." -ForegroundColor Yellow
+    Salin-DllRuntime
+    Salin-DllKeNumpy
+    $impor = Jalankan-Py "import piper_tts"
+    if ($impor.kode -eq 0) { return $true }
+
+    if (Test-Path $dllSumber) {
+        Write-Host "   mencoba memakai runtime C++ bawaan Windows ..." -ForegroundColor Yellow
+        $singkir = Join-Path $piperDir ("_dll_bawaan_" + (Get-Date).ToString("HHmmss"))
+        New-Item -ItemType Directory -Force -Path $singkir | Out-Null
+        foreach ($d in $dllWajib) {
+            $p = Join-Path $piperDir $d
+            if (Test-Path $p) { Move-Item $p (Join-Path $singkir $d) -Force -ErrorAction SilentlyContinue }
+        }
+        $impor = Jalankan-Py "import piper_tts"
+        if ($impor.kode -eq 0) { return $true }
+        foreach ($d in $dllWajib) {
+            $p = Join-Path $singkir $d
+            if (Test-Path $p) { Move-Item $p (Join-Path $piperDir $d) -Force -ErrorAction SilentlyContinue }
+        }
+        Write-Host "   (DLL bawaan dikembalikan)" -ForegroundColor DarkGray
+    }
+
+    # Sebagian PC/VM salah ditebak OpenBLAS saat mendeteksi CPU -> numpy gagal
+    # inisialisasi ("DLL initialization routine failed" / kode 1114).
+    foreach ($ct in @("NEHALEM", "HASWELL", "SANDYBRIDGE", "PRESCOTT", "ATOM", "ZEN")) {
+        $env:OPENBLAS_CORETYPE = $ct
+        Write-Host "   coba OPENBLAS_CORETYPE=$ct ..." -ForegroundColor DarkGray
+        $coba = Jalankan-Py "import piper_tts"
+        if ($coba.kode -eq 0) {
+            Set-Content -Path (Join-Path $piperDir "coretype.txt") -Value $ct -Encoding ASCII
+            Write-Host "   berhasil dengan OPENBLAS_CORETYPE=$ct (disimpan di piper\coretype.txt)" -ForegroundColor Green
+            $env:OPENBLAS_CORETYPE = $null
+            return $true
+        }
+    }
+    $env:OPENBLAS_CORETYPE = $null
+    $script:imporTerakhir = $impor
+    return $false
 }
 
 if (Test-Ready) {
-    Write-Host "TTS sudah terpasang di $piperDir" -ForegroundColor Green
+    # Komponen sudah ada: jangan unduh ulang, coba perbaiki dulu.
+    if (Perbaiki-Tts) {
+        Write-Host "TTS sudah terpasang di $piperDir" -ForegroundColor Green
+        exit 0
+    }
+    $err = ($script:imporTerakhir.teks -split "`r?`n" | Where-Object { $_ -match "Error|error|failed|gagal" } | Select-Object -Last 1)
+    if (-not $err) { $err = ($script:imporTerakhir.teks -split "`r?`n" | Select-Object -Last 1) }
+    $berkas = Tulis-Diagnosa $err $script:imporTerakhir.teks
+    Write-Host "   mesin suara belum bisa dipakai di PC ini: $err" -ForegroundColor Yellow
+    Write-Host "   rincian disimpan di $berkas - kirimkan berkas ini untuk diperiksa." -ForegroundColor Yellow
     exit 0
 }
 
@@ -202,53 +261,10 @@ if ($unduhOk) {
     }
 
     if (Test-Ready) {
-        $impor = Jalankan-Py "import piper_tts"
-        if ($impor.kode -ne 0) {
-            Write-Host "   impor gagal, menyalin DLL runtime ke piper\ dan folder numpy/onnxruntime ..." -ForegroundColor Yellow
-            Salin-DllRuntime
-            Salin-DllKeNumpy
-            $impor = Jalankan-Py "import piper_tts"
-        }
-        if ($impor.kode -ne 0 -and (Test-Path $dllSumber)) {
-            # DLL bawaan bisa bertabrakan dengan runtime yang sudah ada di Windows
-            # (versi lebih baru di System32). Coba sekali tanpa DLL bawaan.
-            Write-Host "   masih gagal, mencoba memakai runtime C++ bawaan Windows ..." -ForegroundColor Yellow
-            $singkir = Join-Path $piperDir ("_dll_bawaan_" + (Get-Date).ToString("HHmmss"))
-            New-Item -ItemType Directory -Force -Path $singkir | Out-Null
-            foreach ($d in $dllWajib) {
-                $p = Join-Path $piperDir $d
-                if (Test-Path $p) { Move-Item $p (Join-Path $singkir $d) -Force -ErrorAction SilentlyContinue }
-            }
-            $impor = Jalankan-Py "import piper_tts"
-            if ($impor.kode -ne 0) {
-                # kembalikan supaya keadaan tidak makin berantakan
-                foreach ($d in $dllWajib) {
-                    $p = Join-Path $singkir $d
-                    if (Test-Path $p) { Move-Item $p (Join-Path $piperDir $d) -Force -ErrorAction SilentlyContinue }
-                }
-                Write-Host "   (DLL bawaan dikembalikan)" -ForegroundColor DarkGray
-            }
-        }
-        if ($impor.kode -ne 0) {
-            # Sebagian PC/VM salah ditebak OpenBLAS saat mendeteksi CPU -> numpy gagal
-            # inisialisasi (1114). Coba beberapa nilai yang biasa menyembuhkan.
-            foreach ($ct in @("NEHALEM", "HASWELL", "SANDYBRIDGE", "PRESCOTT", "ATOM", "ZEN")) {
-                $env:OPENBLAS_CORETYPE = $ct
-                $coba = Jalankan-Py "import piper_tts"
-                if ($coba.kode -eq 0) {
-                    Set-Content -Path (Join-Path $piperDir "coretype.txt") -Value $ct -Encoding ASCII
-                    Write-Host "   berhasil dengan OPENBLAS_CORETYPE=$ct (disimpan di piper\\coretype.txt)" -ForegroundColor Green
-                    $env:OPENBLAS_CORETYPE = $null
-                    exit 0
-                }
-            }
-            $env:OPENBLAS_CORETYPE = $null
-        }
-        if ($impor.kode -ne 0) {
-            # Jangan gagalkan seluruh pemasangan: cetak dipakai terus, hanya suara yang mati.
-            $err = ($impor.teks -split "`r?`n" | Where-Object { $_ -match "Error|error|failed|gagal" } | Select-Object -Last 1)
-            if (-not $err) { $err = ($impor.teks -split "`r?`n" | Select-Object -Last 1) }
-            $berkas = Tulis-Diagnosa $err $impor.teks
+        if (-not (Perbaiki-Tts)) {
+            $err = ($script:imporTerakhir.teks -split "`r?`n" | Where-Object { $_ -match "Error|error|failed|gagal" } | Select-Object -Last 1)
+            if (-not $err) { $err = ($script:imporTerakhir.teks -split "`r?`n" | Select-Object -Last 1) }
+            $berkas = Tulis-Diagnosa $err $script:imporTerakhir.teks
             Write-Host "   mesin suara belum bisa dipakai di PC ini: $err" -ForegroundColor Yellow
             Write-Host "   rincian disimpan di $berkas - kirimkan berkas ini untuk diperiksa." -ForegroundColor Yellow
             exit 0
