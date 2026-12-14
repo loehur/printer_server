@@ -11,7 +11,8 @@
 # Engine : piper (rhasspy/piper) MIT. Model: id_ID-news_tts-medium MIT.
 
 param(
-    [string]$ZipUrl = "https://github.com/loehur/printer_server/releases/download/tts-v1/piper-portable.zip"
+    [string]$ZipUrl = "https://github.com/loehur/printer_server/releases/download/tts-v1/piper-portable.zip",
+    [switch]$Ulangi   # dipakai internal: unduh ulang sekali kalau hasil ekstrak tidak utuh
 )
 
 $ErrorActionPreference = "Stop"
@@ -74,22 +75,77 @@ function Salin-DllKeNumpy {
     }
 }
 
-function Tulis-Diagnosa([string]$pesan) {
+function Jenis-Pe([string]$berkas) {
+    # 0x8664 = 64-bit, 0x014c = 32-bit. Salah arsitektur = "DLL init failed".
+    try {
+        $fs = [System.IO.File]::OpenRead($berkas)
+        $buf = New-Object byte[] 4096
+        [void]$fs.Read($buf, 0, 4096)
+        $fs.Close()
+        $pe = [BitConverter]::ToInt32($buf, 0x3C)
+        $machine = [BitConverter]::ToUInt16($buf, $pe + 4)
+        if ($machine -eq 0x8664) { return "x64" }
+        if ($machine -eq 0x014c) { return "x86" }
+        return ("0x" + $machine.ToString("X4"))
+    } catch { return "?" }
+}
+
+function Tulis-Diagnosa([string]$pesan, [string]$traceback) {
     $berkas = Join-Path $root "piper-diagnosa.txt"
     $baris = @()
-    $baris += "Waktu      : " + (Get-Date).ToString("s")
-    $baris += "Windows    : " + [System.Environment]::OSVersion.VersionString + " (build " + [System.Environment]::OSVersion.Version.Build + ")"
-    $baris += "64-bit OS  : " + [System.Environment]::Is64BitOperatingSystem
-    $baris += "Python     : " + $portablePy
-    $baris += "Folder     : " + $piperDir
-    $baris += "DLL bawaan : " + ((Get-ChildItem -Path $piperDir -Filter "*.dll" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", ")
-    $baris += "Pesan      : " + $pesan
+    $baris += "Waktu        : " + (Get-Date).ToString("s")
+    $baris += "Windows      : " + [System.Environment]::OSVersion.VersionString + " (build " + [System.Environment]::OSVersion.Version.Build + ")"
+    $baris += "64-bit OS    : " + [System.Environment]::Is64BitOperatingSystem
+    $baris += "Folder       : " + $piperDir
+    $baris += "Python       : " + $portablePy
+    $baris += "Python versi : " + ((& cmd /c ('"' + $portablePy + '" -V 2>&1') | Out-String).Trim())
+    $baris += ""
+    $baris += "-- DLL di folder piper (nama, versi, arsitektur) --"
+    foreach ($d in (Get-ChildItem -Path $piperDir -Filter "*.dll" -ErrorAction SilentlyContinue)) {
+        $baris += ("   {0,-20} {1,-16} {2}" -f $d.Name, $d.VersionInfo.FileVersion, (Jenis-Pe $d.FullName))
+    }
+    $baris += ""
+    $baris += "-- site-packages --"
+    $sp = Join-Path $piperDir "Lib\site-packages"
+    if (Test-Path $sp) { $baris += "   " + ((Get-ChildItem $sp -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", ") }
+    $numpyCore = Join-Path $sp "numpy\_core"
+    if (Test-Path $numpyCore) {
+        $baris += "-- berkas numpy/_core (*.pyd) --"
+        foreach ($f in (Get-ChildItem $numpyCore -Filter "*multiarray*" -ErrorAction SilentlyContinue)) {
+            $baris += ("   {0} ({1} byte, {2})" -f $f.Name, $f.Length, (Jenis-Pe $f.FullName))
+        }
+    }
+    $baris += ""
+    $baris += "-- pesan --"
+    $baris += ($pesan -split "`r?`n")
+    if ($traceback) {
+        $baris += ""
+        $baris += "-- traceback lengkap --"
+        $baris += ($traceback -split "`r?`n")
+    }
+    $baris += ""
+    $baris += "-- uji tambahan --"
+    $ujiNumpy = Jalankan-Py "import numpy; print('numpy', numpy.__version__)"
+    $baris += "   import numpy      : kode " + $ujiNumpy.kode + " | " + ($ujiNumpy.teks -split "`r?`n" | Select-Object -Last 1)
+    $ujiOrt = Jalankan-Py "import onnxruntime; print('ort', onnxruntime.__version__)"
+    $baris += "   import onnxruntime: kode " + $ujiOrt.kode + " | " + ($ujiOrt.teks -split "`r?`n" | Select-Object -Last 1)
     $baris | Set-Content -Path $berkas -Encoding UTF8
     return $berkas
 }
 
 function Test-Ready {
     return (Test-Path $portablePy) -and (Test-Path $model)
+}
+
+# Ekstraksi bisa terpotong (unduhan setengah, antivirus, disk penuh). Ciri paling
+# jelas: _multiarray_umath jauh lebih kecil dari aslinya (~3,8 MB).
+function Test-PaketUtuh {
+    $sp = Join-Path $piperDir "Lib\site-packages"
+    if (-not (Test-Path $sp)) { return $false }
+    $pyd = Get-ChildItem (Join-Path $sp "numpy\_core") -Filter "*multiarray*.pyd" -ErrorAction SilentlyContinue |
+        Sort-Object Length -Descending | Select-Object -First 1
+    if (-not $pyd) { return $false }
+    return ($pyd.Length -ge 2000000)
 }
 
 if (Test-Ready) {
@@ -122,19 +178,51 @@ if ($unduhOk) {
     }
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
+    if (Test-Ready -and -not (Test-PaketUtuh)) {
+        Write-Host "   paket tidak utuh (berkas numpy terpotong), mengunduh ulang ..." -ForegroundColor Yellow
+        if (-not $Ulangi) {
+            Remove-Item $piperDir -Recurse -Force -ErrorAction SilentlyContinue
+            $ulang = & powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Ulangi
+            exit $LASTEXITCODE
+        }
+        $berkas = Tulis-Diagnosa "paket tidak utuh setelah dua kali unduh (numpy terpotong)" ""
+        Write-Host "   paket masih tidak utuh setelah dua kali unduh; rincian: $berkas" -ForegroundColor Yellow
+        exit 0
+    }
+
     if (Test-Ready) {
-        Salin-DllRuntime
         $impor = Jalankan-Py "import piper_tts"
         if ($impor.kode -ne 0) {
-            Write-Host "   impor piper_tts gagal, menyalin DLL ke folder numpy/onnxruntime ..." -ForegroundColor Yellow
+            Write-Host "   impor gagal, menyalin DLL runtime ke piper\ dan folder numpy/onnxruntime ..." -ForegroundColor Yellow
+            Salin-DllRuntime
             Salin-DllKeNumpy
             $impor = Jalankan-Py "import piper_tts"
+        }
+        if ($impor.kode -ne 0 -and (Test-Path $dllSumber)) {
+            # DLL bawaan bisa bertabrakan dengan runtime yang sudah ada di Windows
+            # (versi lebih baru di System32). Coba sekali tanpa DLL bawaan.
+            Write-Host "   masih gagal, mencoba memakai runtime C++ bawaan Windows ..." -ForegroundColor Yellow
+            $singkir = Join-Path $piperDir ("_dll_bawaan_" + (Get-Date).ToString("HHmmss"))
+            New-Item -ItemType Directory -Force -Path $singkir | Out-Null
+            foreach ($d in $dllWajib) {
+                $p = Join-Path $piperDir $d
+                if (Test-Path $p) { Move-Item $p (Join-Path $singkir $d) -Force -ErrorAction SilentlyContinue }
+            }
+            $impor = Jalankan-Py "import piper_tts"
+            if ($impor.kode -ne 0) {
+                # kembalikan supaya keadaan tidak makin berantakan
+                foreach ($d in $dllWajib) {
+                    $p = Join-Path $singkir $d
+                    if (Test-Path $p) { Move-Item $p (Join-Path $piperDir $d) -Force -ErrorAction SilentlyContinue }
+                }
+                Write-Host "   (DLL bawaan dikembalikan)" -ForegroundColor DarkGray
+            }
         }
         if ($impor.kode -ne 0) {
             # Jangan gagalkan seluruh pemasangan: cetak dipakai terus, hanya suara yang mati.
             $err = ($impor.teks -split "`r?`n" | Where-Object { $_ -match "Error|error|failed|gagal" } | Select-Object -Last 1)
             if (-not $err) { $err = ($impor.teks -split "`r?`n" | Select-Object -Last 1) }
-            $berkas = Tulis-Diagnosa $err
+            $berkas = Tulis-Diagnosa $err $impor.teks
             Write-Host "   mesin suara belum bisa dipakai di PC ini: $err" -ForegroundColor Yellow
             Write-Host "   rincian disimpan di $berkas - kirimkan berkas ini untuk diperiksa." -ForegroundColor Yellow
             exit 0
