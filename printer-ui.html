@@ -62,6 +62,19 @@
 
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <div class="sub" style="margin:0;">Mesin suara notifikasi (TTS)</div>
+      <div class="row">
+        <button class="ghost" id="btnTtsCek">Periksa</button>
+        <button class="primary" id="btnTtsPasang">Pasang / perbaiki</button>
+        <button class="ghost" id="btnTtsTes">Tes suara</button>
+      </div>
+    </div>
+    <div class="row" id="ttsRingkas"><span class="chip info">Belum diperiksa</span></div>
+    <div class="hint">Mesin suara tidak diperiksa saat server mulai, jadi cetak selalu langsung jalan. Pasang hanya bila suara memang dibutuhkan.</div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
       <div class="sub" style="margin:0;">Hasil perbaikan</div>
       <button class="ghost" id="btnTest">Tes cetak</button>
     </div>
@@ -188,6 +201,57 @@
     }
   });
 
+  // ---------- Mesin suara (TTS) ----------
+  function ttsChip(kelas, teks) {
+    const c = document.createElement("span");
+    c.className = "chip " + kelas;
+    c.textContent = teks;
+    $("ttsRingkas").appendChild(c);
+  }
+
+  async function cekTts() {
+    $("ttsRingkas").innerHTML = "";
+    try {
+      const r = await fetch("/tts/status");
+      const s = await r.json();
+      ttsChip(s.ok ? "ok" : "warn", s.ok ? "Siap dipakai" : "Belum siap");
+      if (s.setup && s.setup.state) ttsChip("info", "status: " + s.setup.state);
+      const galat = (s.setup && s.setup.error) || (s.diag && s.diag.error);
+      if (galat) ttsChip("err", String(galat).slice(0, 110));
+    } catch (e) {
+      ttsChip("err", "Tidak bisa membaca status: " + e.message);
+    }
+  }
+
+  $("btnTtsCek").addEventListener("click", cekTts);
+
+  $("btnTtsPasang").addEventListener("click", async () => {
+    bersihkanLog();
+    log("Memasang mesin suara... pencetakan tetap berjalan, boleh ditinggal.", "info");
+    try {
+      const hasil = await aksi("/tts/install", $("btnTtsPasang"), "Memasang...");
+      const pesan = (hasil.status && hasil.status.setup && hasil.status.setup.error) || hasil.error;
+      log(hasil.ok ? "Mesin suara siap dipakai." : "Belum berhasil: " + (pesan || "lihat status"),
+          hasil.ok ? "ok" : "gagal");
+      await cekTts();
+    } catch (e) {
+      log("Gagal: " + e.message, "gagal");
+    }
+  });
+
+  $("btnTtsTes").addEventListener("click", async () => {
+    log("Mengirim tes suara...", "info");
+    try {
+      const r = await fetch("/tts/test");
+      const h = await r.json();
+      log(h.ok ? "Tes suara: " + (h.text || "diputar") : "Tes suara gagal: " + (h.error || "-"),
+          h.ok ? "ok" : "gagal");
+    } catch (e) {
+      log("Gagal: " + e.message, "gagal");
+    }
+  });
+
+  cekTts();
   muat();
 </script>
 </body>

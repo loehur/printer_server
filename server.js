@@ -269,6 +269,17 @@ app.get("/tts/status", (req, res) => {
   res.json({ ...tts.status(), queue: true });
 });
 
+// POST /tts/install -> pasang / perbaiki mesin suara atas permintaan pengguna.
+// (Tidak dijalankan otomatis saat start supaya pencetakan tidak terganggu.)
+app.post("/tts/install", async (req, res) => {
+  try {
+    const ok = await tts.ensureReady();
+    res.status(ok ? 200 : 503).json({ ok, status: tts.status() });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message, status: tts.status() });
+  }
+});
+
 // POST /tts/repair -> paksa pasang ulang mesin suara (folder piper dipindah, unduh ulang)
 app.post("/tts/repair", async (req, res) => {
   try {
@@ -427,10 +438,11 @@ app.listen(PORT, async () => {
 ✨ Printer Ready!
 `);
 
-  // Pasang mesin TTS otomatis kalau belum ada (cabang baru setelah git pull).
-  if (!tts.piperReady()) {
-    tts.ensureReady().catch((e) => console.warn("⚠️  Bootstrap TTS gagal:", e.message));
-  }
+  // Mesin suara TTS sengaja TIDAK diperiksa atau dipasang otomatis di sini.
+  // Pencetakan harus langsung siap walau mesin suara belum/tidak bisa dipakai
+  // (mis. PC yang menolak numpy). Pemasangan dilakukan manual dari
+  // http://localhost:3000/printer -> tombol "Pasang / perbaiki".
+  console.log("🔈 Mesin suara: tidak diperiksa otomatis (pasang dari /printer bila perlu).");
 
   // Setup keyboard input listener
   const rl = readline.createInterface({
