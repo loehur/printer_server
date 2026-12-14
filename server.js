@@ -17,22 +17,22 @@ const readline = require("readline");
 
 // Global error handlers (prevent silent crashes)
 process.on("uncaughtException", (error) => {
-  console.error("\n❌ UNCAUGHT EXCEPTION:");
+  console.error("\n[GAGAL] UNCAUGHT EXCEPTION:");
   console.error(error);
-  console.log("\n⚠️  Server tetap berjalan. Tekan CTRL+C untuk keluar.\n");
+  console.log("\nPERINGATAN: Server tetap berjalan. Tekan CTRL+C untuk keluar.\n");
 });
 
 process.on("unhandledRejection", (reason, promise) => {
-  console.error("\n❌ UNHANDLED REJECTION:");
+  console.error("\n[GAGAL] UNHANDLED REJECTION:");
   console.error("Reason:", reason);
-  console.log("\n⚠️  Server tetap berjalan. Tekan CTRL+C untuk keluar.\n");
+  console.log("\nPERINGATAN: Server tetap berjalan. Tekan CTRL+C untuk keluar.\n");
 });
 
 // Helper function untuk membersihkan HTML tags dari log
 const stripHtmlTags = (str) => str.replace(/<[^>]*>/g, "");
 
 const runPowerShell = (command, label) => {
-  console.log(`\n🔍 ${label}...\n`);
+  console.log(`\n${label}...\n`);
   const ps = spawn("powershell", ["-NoProfile", "-Command", command], {
     windowsHide: true,
   });
@@ -50,7 +50,7 @@ const runPowerShell = (command, label) => {
 
   ps.on("close", (code) => {
     if (code !== 0) {
-      console.error(`❌ Perintah gagal (exit code ${code})`);
+      console.error(`[GAGAL] Perintah gagal (exit code ${code})`);
       if (stderr) console.error(stderr.trim());
       console.log("");
       return;
@@ -83,7 +83,7 @@ app.post("/print", async (req, res) => {
       }
 
       console.log(
-        `\n📱 Menerima request QR Code: "${qrData.substring(0, 50)}${
+        `\nMenerima request QR Code: "${qrData.substring(0, 50)}${
           qrData.length > 50 ? "..." : ""
         }"`
       );
@@ -132,7 +132,7 @@ app.post("/print", async (req, res) => {
     const cleanText = stripHtmlTags(text);
     const preview =
       cleanText.length > 100 ? cleanText.substring(0, 100) + "..." : cleanText;
-    console.log(`\n📝 Menerima request print: "${preview}"`);
+    console.log(`\nMenerima request print: "${preview}"`);
 
     // Ambil parameter margin dan feed (default 0)
     const margin_top = parseInt(req.body.margin_top) || 0;
@@ -154,7 +154,7 @@ app.post("/print", async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("❌ Error saat print:", error.message);
+    console.error("[GAGAL] Error saat print:", error.message);
     res.status(500).json({
       success: false,
       error: error.message,
@@ -175,7 +175,7 @@ app.post("/printqr", async (req, res) => {
       });
     }
 
-    console.log(`\n📱 Menerima request Print QR:`);
+    console.log(`\nMenerima request Print QR:`);
     console.log(
       `   QR: ${qr_string.substring(0, 50)}${
         qr_string.length > 50 ? "..." : ""
@@ -206,7 +206,7 @@ app.post("/printqr", async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("❌ Error saat print QR:", error.message);
+    console.error("[GAGAL] Error saat print QR:", error.message);
     res.status(500).json({
       success: false,
       error: error.message,
@@ -321,7 +321,7 @@ app.post("/tts/say", async (req, res) => {
 
   // wait=0 -> langsung balas, audio tetap diantrekan di latar belakang
   if (String(req.query.wait) === "0") {
-    tts.speak(teks).catch((e) => console.error("❌ TTS:", e.message));
+    tts.speak(teks).catch((e) => console.error("[GAGAL] TTS:", e.message));
     return res.json({ ok: true, queued: true, text: String(teks).trim() });
   }
 
@@ -353,7 +353,7 @@ app.post("/tts/payment", async (req, res) => {
   });
 
   if (String(req.query.wait) === "0") {
-    tts.speakPayment(data).catch((e) => console.error("❌ TTS:", e.message));
+    tts.speakPayment(data).catch((e) => console.error("[GAGAL] TTS:", e.message));
     return res.json({ ok: true, queued: true, text: kalimat });
   }
 
@@ -409,10 +409,10 @@ app.post("/printer/test", async (req, res) => {
 
 app.listen(PORT, async () => {
   console.log(`
-🌐 Host: http://localhost:${PORT}
-🖨️ Printer Port: ${PORT_NAME}
+Host: http://localhost:${PORT}
+Printer Port: ${PORT_NAME}
 
-📌 Endpoints:
+Endpoints:
    - GET  /          - Server info
    - GET  /health    - Health check
    - POST /print     - Print text
@@ -422,7 +422,7 @@ app.listen(PORT, async () => {
    - POST /tts/say     - Ucapkan teks bebas { text }
    - POST /tts/payment - Notifikasi pembayaran { total, metode }
 
-⌨️ Keyboard Shortcuts:
+Keyboard Shortcuts:
    - Tekan 't' + Enter = Test Print
    - Tekan 'q' + Enter = Test QR Print (dengan input panjang karakter)
    - Tekan 'p' + Enter = Periksa konfigurasi printer (port terdeteksi)
@@ -435,14 +435,14 @@ app.listen(PORT, async () => {
    - Ketik 's qris 125000' = uji suara langsung tanpa tanya-jawab
    - Tekan 'h' + Enter = Help
 
-✨ Printer Ready!
+Printer Ready!
 `);
 
   // Mesin suara TTS sengaja TIDAK diperiksa atau dipasang otomatis di sini.
   // Pencetakan harus langsung siap walau mesin suara belum/tidak bisa dipakai
   // (mis. PC yang menolak numpy). Pemasangan dilakukan manual dari
   // http://localhost:3000/printer -> tombol "Pasang / perbaiki".
-  console.log("🔈 Mesin suara: tidak diperiksa otomatis (pasang dari /printer bila perlu).");
+  console.log("Mesin suara: tidak diperiksa otomatis (pasang dari /printer bila perlu).");
 
   // Setup keyboard input listener
   const rl = readline.createInterface({
@@ -458,7 +458,7 @@ app.listen(PORT, async () => {
 
   function tanyaMetode() {
     ttsPrompt = { tahap: "metode", metode: null };
-    rl.question("\n🔊 Metode [QRIS/BCA] (Enter = QRIS): ", (jawab) => {
+    rl.question("\nMetode [QRIS/BCA] (Enter = QRIS): ", (jawab) => {
       const m = jawab.trim().toLowerCase();
       ttsPrompt.metode = METODE_SAH[m] || "QRIS";
       if (m && !METODE_SAH[m]) {
@@ -471,27 +471,27 @@ app.listen(PORT, async () => {
   function tanyaNominal() {
     if (!ttsPrompt) return;
     ttsPrompt.tahap = "nominal";
-    rl.question("🔊 Nominal (mis. 125000, Enter = 125000): ", (jawab) => {
+    rl.question("Nominal (mis. 125000, Enter = 125000): ", (jawab) => {
       const bersih = jawab.replace(/[^0-9]/g, "");
       const total = bersih ? parseInt(bersih, 10) : 125000;
       const metode = ttsPrompt ? ttsPrompt.metode : "QRIS";
       ttsPrompt = null;
 
       if (!tts.piperReady()) {
-        console.log("\n⚠️  Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
+        console.log("\nPERINGATAN: Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
         return;
       }
 
       const kalimat = tts.buildPaymentSpeech({ total, metode });
-      console.log(`\n🔊 Mengucapkan: ${kalimat}`);
+      console.log(`\nMengucapkan: ${kalimat}`);
       tts
         .speakPayment({ total, metode })
-        .then((h) => console.log(`✅ Suara selesai (${h.total_ms} ms).\n`))
-        .catch((e) => console.error("❌ Gagal memutar suara:", e.message, "\n"));
+        .then((h) => console.log(`Suara selesai (${h.total_ms} ms).\n`))
+        .catch((e) => console.error("[GAGAL] Gagal memutar suara:", e.message, "\n"));
     });
   }
 
-  /** Format singkat: "s qris 125000" — langsung tanpa tanya-jawab. */
+  /** Format singkat: "s qris 125000" - langsung tanpa tanya-jawab. */
   function ujiSuaraSekaliJalan(argumen) {
     const bagian = argumen.split(/\s+/).filter(Boolean);
     const metode = METODE_SAH[(bagian[0] || "").toLowerCase()] || "QRIS";
@@ -499,14 +499,14 @@ app.listen(PORT, async () => {
     const total = angka ? parseInt(angka, 10) : 125000;
 
     if (!tts.piperReady()) {
-      console.log("\n⚠️  Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
+      console.log("\nPERINGATAN: Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
       return;
     }
-    console.log(`\n🔊 ${tts.buildPaymentSpeech({ total, metode })}`);
+    console.log(`\n${tts.buildPaymentSpeech({ total, metode })}`);
     tts
       .speakPayment({ total, metode })
-      .then((h) => console.log(`✅ Suara selesai (${h.total_ms} ms).\n`))
-      .catch((e) => console.error("❌ Gagal memutar suara:", e.message, "\n"));
+      .then((h) => console.log(`Suara selesai (${h.total_ms} ms).\n`))
+      .catch((e) => console.error("[GAGAL] Gagal memutar suara:", e.message, "\n"));
   }
 
   rl.on("line", async (input) => {
@@ -524,7 +524,7 @@ app.listen(PORT, async () => {
       }
     } else if (key === "t") {
       // Test Print
-      console.log("\n🖨️  Test Print...");
+      console.log("\nTest Print...");
       try {
         const timestamp = new Date().toLocaleString("id-ID");
         await print(
@@ -532,16 +532,16 @@ app.listen(PORT, async () => {
             `Printer: ${PORT_NAME}\n` +
             `Port: ${PORT}\n` +
             `Time: ${timestamp}\n` +
-            `Status: ✓ Online`
+            `Status: Online`
         );
-        console.log("✅ Test print berhasil!\n");
+        console.log("Test print berhasil!\n");
       } catch (error) {
-        console.error("❌ Test print gagal:", error.message);
+        console.error("[GAGAL] Test print gagal:", error.message);
         console.error("   Pastikan printer terhubung ke", PORT_NAME, "\n");
       }
     } else if (key === "q") {
       // Test QR Print dengan input panjang karakter
-      console.log("\n🖨️  Test QR Print");
+      console.log("\nTest QR Print");
 
       // Fungsi untuk generate random string
       const generateRandomString = (length) => {
@@ -571,18 +571,18 @@ app.listen(PORT, async () => {
           const length = parseInt(answer);
 
           if (isNaN(length) || length <= 0) {
-            console.log("❌ Input tidak valid. Harus angka positif.\n");
+            console.log("[GAGAL] Input tidak valid. Harus angka positif.\n");
             rl.resume();
             return;
           }
 
           if (length > 300) {
-            console.log("❌ Maksimal 300 karakter!\n");
+            console.log("[GAGAL] Maksimal 300 karakter!\n");
             rl.resume();
             return;
           }
 
-          console.log(`\n📊 Generating QR dengan ${length} karakter...`);
+          console.log(`\nGenerating QR dengan ${length} karakter...`);
           const randomData = generateRandomString(length);
           console.log(
             `   Data: ${randomData.substring(0, 50)}${length > 50 ? "..." : ""}`
@@ -590,9 +590,9 @@ app.listen(PORT, async () => {
           console.log(`   Panjang: ${randomData.length} karakter\n`);
 
           await printQRWithText(randomData, `Test QR - ${length} chars`);
-          console.log("✅ Test QR print berhasil!\n");
+          console.log("Test QR print berhasil!\n");
         } catch (error) {
-          console.error("❌ Test QR print gagal:", error.message, "\n");
+          console.error("[GAGAL] Test QR print gagal:", error.message, "\n");
         } finally {
           rl.resume();
         }
@@ -602,26 +602,26 @@ app.listen(PORT, async () => {
         try {
           const s = await setupPrinter.detect();
           const usb = (s.usbPencetak || []).filter((u) => u.present);
-          console.log("\n🖨️  Konfigurasi printer:");
+          console.log("\nKonfigurasi printer:");
           console.log("   Port terdeteksi : " + (s.saranPort || "(tidak ada)"));
           console.log("   Queue " + s.queueDefault + "  : " + (s.queueAda ? "sudah ada di " + s.queuePort : "belum ada"));
           if (usb.length) console.log("   Perangkat USB   : " + usb.map((u) => u.port + " (" + u.deskripsi + ")").join(", "));
-          (s.peringatan || []).forEach((w) => console.log("   ⚠️  " + w));
+          (s.peringatan || []).forEach((w) => console.log("   PERINGATAN: " + w));
           console.log("\n   Ketik 'fix' + Enter untuk memperbaiki (butuh izin Administrator).");
           console.log("   Atau buka http://localhost:3000/printer di browser.\n");
         } catch (e) {
-          console.error("❌ " + e.message + "\n");
+          console.error("[GAGAL] " + e.message + "\n");
         }
       })();
     } else if (key === "fix") {
       (async () => {
         try {
-          console.log("\n🔧 Memperbaiki konfigurasi printer (izin Administrator mungkin diminta)...");
+          console.log("\nMemperbaiki konfigurasi printer (izin Administrator mungkin diminta)...");
           const h = await setupPrinter.repair({});
           (h.langkah || []).forEach((l) => console.log("   [" + l.status + "] " + l.pesan));
           console.log("");
         } catch (e) {
-          console.error("❌ " + e.message + "\n");
+          console.error("[GAGAL] " + e.message + "\n");
         }
       })();
     } else if (key === "usb") {
@@ -636,13 +636,13 @@ app.listen(PORT, async () => {
       );
     } else if (key === "x" || key === "exit" || key === "quit") {
       // Exit server
-      console.log("\n👋 Server shutting down...");
+      console.log("\nServer shutting down...");
       rl.close();
       process.exit(0);
     } else if (key === "h") {
       // Help
       console.log(`
-⌨️  Keyboard Shortcuts:
+ Keyboard Shortcuts:
    t = Test Print (text)
    s = Test Suara (pilih metode & nominal)
    q = Test QR Print (akan tanya panjang karakter, max 300)

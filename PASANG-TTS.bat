@@ -5,7 +5,6 @@ REM  Bisa dijalankan kapan saja, termasuk saat server sedang jalan:
 REM  pencetakan tidak terganggu dan jendela server tidak perlu ditutup.
 REM  Log lengkap: tts-setup-log.txt di folder ini.
 REM ============================================================
-chcp 65001 >nul
 cd /d "%~dp0"
 setlocal EnableExtensions EnableDelayedExpansion
 set "LOG=%~dp0tts-setup-log.txt"

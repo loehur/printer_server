@@ -1,10 +1,10 @@
 /**
- * tts.js — Text-to-Speech Bahasa Indonesia (offline) untuk print server.
+ * tts.js - Text-to-Speech Bahasa Indonesia (offline) untuk print server.
  *
- * Engine : Piper (rhasspy/piper) — MIT, jalan di CPU, tanpa internet.
- * Model  : id_ID-news_tts-medium (suara perempuan, 22.05 kHz) — MIT.
- * DSP    : tts_dsp.py (numpy) — pitch +EQ, cring kasir opsional.
- * Ducking: tts_play.ps1 — volume aplikasi lain dikecilkan saat notifikasi berbunyi.
+ * Engine : Piper (rhasspy/piper) - MIT, jalan di CPU, tanpa internet.
+ * Model  : id_ID-news_tts-medium (suara perempuan, 22.05 kHz) - MIT.
+ * DSP    : tts_dsp.py (numpy) - pitch +EQ, cring kasir opsional.
+ * Ducking: tts_play.ps1 - volume aplikasi lain dikecilkan saat notifikasi berbunyi.
  * Player : Windows Media.SoundPlayer (WAV 16-bit PCM) lewat PowerShell.
  *
  * Pemakaian:
@@ -65,7 +65,7 @@ const SMOOTH_HZ = Number(process.env.TTS_SMOOTH || 8000);
 const INTRO = String(process.env.TTS_INTRO || "1") !== "0";
 const INTRO_GAIN = Number(process.env.TTS_INTRO_GAIN || 0.75);
 // Ducking: volume APLIKASI LAIN (Chrome/YouTube/Spotify) dikecilkan, bukan volume
-// master — supaya notifikasi kita tetap terdengar penuh.
+// master - supaya notifikasi kita tetap terdengar penuh.
 const DUCK = String(process.env.TTS_DUCK || "1") !== "0";
 // 1 = suara aplikasi lain dihilangkan total (mute), 0 = hanya dikecilkan ke DUCK_LEVEL.
 const DUCK_MUTE = String(process.env.TTS_DUCK_MUTE || "1") !== "0";
@@ -337,10 +337,10 @@ function singkirkanPiperRusak() {
   try {
     fs.renameSync(dir, tujuan);
     invalidasiCekModul();
-    console.log(`⚠️  Folder piper tidak lengkap, dipindah ke ${path.basename(tujuan)}`);
+    console.log(`PERINGATAN: Folder piper tidak lengkap, dipindah ke ${path.basename(tujuan)}`);
     return tujuan;
   } catch (e) {
-    console.warn("⚠️  Gagal memindahkan folder piper:", e.message);
+    console.warn("PERINGATAN: Gagal memindahkan folder piper:", e.message);
     return null;
   }
 }
@@ -367,7 +367,7 @@ function ensureReady() {
     if (!adaPython || !adaModel) {
       singkirkanPiperRusak();
     } else {
-      console.log("ℹ️  Folder piper ada tetapi impor gagal — mencoba perbaikan tanpa unduh ulang.");
+      console.log(" Folder piper ada tetapi impor gagal - mencoba perbaikan tanpa unduh ulang.");
     }
   }
   if (!fs.existsSync(SETUP_SCRIPT)) {
@@ -380,7 +380,7 @@ function ensureReady() {
   setupState.started_at = new Date().toISOString();
   setupState.error = null;
   setupState.log = [];
-  console.log("🔧 TTS belum terpasang — mengunduh paket mesin suara (sekali saja, ~134 MB)...");
+  console.log("TTS belum terpasang - mengunduh paket mesin suara (sekali saja, ~134 MB)...");
 
   return new Promise((resolve) => {
     const p = spawn(
@@ -409,13 +409,13 @@ function ensureReady() {
       if (code === 0) pastikanDllMsvc();
       if (code === 0 && piperReadyFresh()) {
         setupState.state = "ready";
-        console.log("✅ TTS siap dipakai.");
+        console.log("TTS siap dipakai.");
         resolve(true);
       } else {
         const rinci = diagnosaPiper();
         setupState.state = "failed";
         setupState.error = `setup keluar dengan kode ${code} (${rinci})`;
-        console.warn("⚠️  TTS gagal dipasang:", setupState.error);
+        console.warn("PERINGATAN: TTS gagal dipasang:", setupState.error);
         resolve(false);
       }
     });

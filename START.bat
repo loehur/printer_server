@@ -1,6 +1,5 @@
 @echo off
 REM tampilkan teks UTF-8 dengan benar di jendela cmd
-chcp 65001 >nul
 cd /d "%~dp0"
 set "LOG=%~dp0start-log.txt"
 

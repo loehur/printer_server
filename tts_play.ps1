@@ -1,4 +1,4 @@
-# tts_play.ps1 — putar WAV notifikasi sambil mengecilkan audio aplikasi lain.
+# tts_play.ps1 - putar WAV notifikasi sambil mengecilkan audio aplikasi lain.
 #
 # Yang dikecilkan adalah volume SESI APLIKASI LAIN (Chrome/Spotify/YouTube), bukan
 # volume master, sehingga notifikasi kita tetap terdengar penuh.

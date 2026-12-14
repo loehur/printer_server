@@ -1,12 +1,12 @@
-﻿# setup-tts.ps1 — siapkan mesin suara Bahasa Indonesia (Piper) di PC kasir.
+﻿# setup-tts.ps1 - siapkan mesin suara Bahasa Indonesia (Piper) di PC kasir.
 #
 # Jalankan sekali per PC:  powershell -ExecutionPolicy Bypass -File setup-tts.ps1
 # Server juga memanggil skrip ini otomatis saat start kalau folder piper\ belum ada.
 #
 # Dua jalur pemasangan:
-#  1) PORTABLE (utama) — unduh paket siap pakai dari server sendiri (~134 MB):
+#  1) PORTABLE (utama) - unduh paket siap pakai dari server sendiri (~134 MB):
 #     Python embeddable + onnxruntime + piper + model. Tidak perlu Python terpasang.
-#  2) Cadangan — venv + pip install piper-tts, kalau unduhan paket gagal.
+#  2) Cadangan - venv + pip install piper-tts, kalau unduhan paket gagal.
 #
 # Engine : piper (rhasspy/piper) MIT. Model: id_ID-news_tts-medium MIT.
 

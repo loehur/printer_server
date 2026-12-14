@@ -22,9 +22,9 @@ const configPath = path.join(__dirname, "config.local.js");
 if (fs.existsSync(configPath)) {
   try {
     localConfig = require("./config.local.js");
-    console.log("✓ Loaded config dari config.local.js");
+    console.log("Loaded config dari config.local.js");
   } catch (e) {
-    console.warn("⚠️  Error loading config.local.js, menggunakan default:", e.message);
+    console.warn("PERINGATAN: Error loading config.local.js, menggunakan default:", e.message);
   }
 }
 
@@ -35,10 +35,10 @@ const { PORT_NAME, LINE_WIDTH, PRINT_TIMEOUT, LINE_SPACING, MAX_QR_LENGTH, QR_SI
 const modeCetak = rawqueue.pilihMode(config);
 if (modeCetak === "queue") {
   const st = rawqueue.status();
-  console.log(`✓ Cetak lewat queue Windows '${st.queue}' (mode RAW) - ${st.alasan}`);
+  console.log(`Cetak lewat queue Windows '${st.queue}' (mode RAW) - ${st.alasan}`);
 } else {
   const st = rawqueue.status();
-  console.log(`✓ Cetak lewat ${PORT_NAME} (COM) - ${st.alasan}`);
+  console.log(`Cetak lewat ${PORT_NAME} (COM) - ${st.alasan}`);
 }
 // =====================================================
 
@@ -200,7 +200,7 @@ function print(text, margin_top = 0, feed_lines = 0) {
       // Copy file ke COM port menggunakan CMD (copy /b lebih reliable untuk binary)
       const command = rawqueue.perintahCetak(tempFile, config);
 
-      console.log(`📄 Mencetak ${text.split("\n").length} baris...`);
+      console.log(`Mencetak ${text.split("\n").length} baris...`);
       console.log(`   Menjalankan: ${command}`);
 
       execWithTimeout(command, PRINT_TIMEOUT)
@@ -213,7 +213,7 @@ function print(text, margin_top = 0, feed_lines = 0) {
           }
 
           console.log(
-            `✓ Data terkirim ke ${PORT_NAME} (margin: ${margin_top}, feed: ${feed_lines})`
+            `Data terkirim ke ${PORT_NAME} (margin: ${margin_top}, feed: ${feed_lines})`
           );
           resolve();
         })
@@ -225,7 +225,7 @@ function print(text, margin_top = 0, feed_lines = 0) {
             // Ignore error saat delete temp file
           }
 
-          console.error("❌ Error:", error.message);
+          console.error("[GAGAL] Error:", error.message);
           reject(error);
         });
     } catch (error) {
@@ -240,14 +240,14 @@ async function printQRCode(data) {
   return new Promise((resolve, reject) => {
     try {
       console.log(
-        `📱 Generating QR Code untuk: ${data.substring(0, 50)}${data.length > 50 ? "..." : ""
+        `Generating QR Code untuk: ${data.substring(0, 50)}${data.length > 50 ? "..." : ""
         }`
       );
       console.log(`   Panjang data: ${data.length} karakter`);
 
       // Validasi panjang data QR
       if (data.length > MAX_QR_LENGTH) {
-        const errorMsg = `⚠️  WARNING: Data QR terlalu panjang (${data.length} karakter). Maksimal: ${MAX_QR_LENGTH} karakter. QR code mungkin tidak tercetak!`;
+        const errorMsg = `PERINGATAN: WARNING: Data QR terlalu panjang (${data.length} karakter). Maksimal: ${MAX_QR_LENGTH} karakter. QR code mungkin tidak tercetak!`;
         console.warn(errorMsg);
         // Potong data ke maksimal panjang
         data = data.substring(0, MAX_QR_LENGTH);
@@ -314,7 +314,7 @@ async function printQRCode(data) {
             // Ignore error
           }
 
-          console.log(`✓ QR Code terkirim ke ${PORT_NAME}`);
+          console.log(`QR Code terkirim ke ${PORT_NAME}`);
           resolve({ success: true });
         })
         .catch((error) => {
@@ -325,7 +325,7 @@ async function printQRCode(data) {
             // Ignore error
           }
 
-          console.error("❌ Error:", error.message);
+          console.error("[GAGAL] Error:", error.message);
           reject(error);
         });
     } catch (error) {
@@ -344,12 +344,12 @@ async function printQRWithText(
 ) {
   return new Promise((resolve, reject) => {
     try {
-      console.log(`📱 Generating QR Code dengan text...`);
+      console.log(`Generating QR Code dengan text...`);
       console.log(`   Panjang QR data: ${qrData.length} karakter`);
 
       // Validasi panjang data QR
       if (qrData.length > MAX_QR_LENGTH) {
-        const errorMsg = `⚠️  WARNING: Data QR terlalu panjang (${qrData.length} karakter). Maksimal: ${MAX_QR_LENGTH} karakter. QR code mungkin tidak tercetak!`;
+        const errorMsg = `PERINGATAN: WARNING: Data QR terlalu panjang (${qrData.length} karakter). Maksimal: ${MAX_QR_LENGTH} karakter. QR code mungkin tidak tercetak!`;
         console.warn(errorMsg);
         // Potong data ke maksimal panjang
         qrData = qrData.substring(0, MAX_QR_LENGTH);
@@ -429,7 +429,7 @@ async function printQRWithText(
             // Ignore
           }
 
-          console.log(`✓ QR Code + Text terkirim ke ${PORT_NAME}`);
+          console.log(`QR Code + Text terkirim ke ${PORT_NAME}`);
           resolve({ success: true });
         })
         .catch((error) => {
@@ -440,7 +440,7 @@ async function printQRWithText(
             // Ignore
           }
 
-          console.error("❌ Error:", error.message);
+          console.error("[GAGAL] Error:", error.message);
           reject(error);
         });
     } catch (error) {
@@ -454,7 +454,7 @@ async function printQRWithText(
 async function testQRCapability() {
   return new Promise((resolve, reject) => {
     try {
-      console.log(`\n🔍 Testing QR Code Capability...`);
+      console.log(`\nTesting QR Code Capability...`);
 
       const ESC = "\x1B";
       const GS = "\x1D";
@@ -519,9 +519,9 @@ async function testQRCapability() {
             // Ignore
           }
 
-          console.log(`✓ Test QR command terkirim`);
-          console.log(`   Cek printer: Jika QR muncul = SUPPORT ✓`);
-          console.log(`   Cek printer: Jika hanya text = NOT SUPPORT ✗`);
+          console.log(`Test QR command terkirim`);
+          console.log(`   Cek printer: Jika QR muncul = SUPPORT `);
+          console.log(`   Cek printer: Jika hanya text = NOT SUPPORT X`);
           resolve({
             success: true,
             message: "Test command terkirim. Cek hasil di printer.",
@@ -536,7 +536,7 @@ async function testQRCapability() {
             // Ignore
           }
 
-          console.error("❌ Test gagal:", error.message);
+          console.error("[GAGAL] Test gagal:", error.message);
           reject(error);
         });
     } catch (error) {
@@ -550,7 +550,7 @@ async function testQRCapability() {
 async function printQRAsImage(qrData, text = "") {
   return new Promise((resolve, reject) => {
     try {
-      console.log(`📱 Generating QR Code as IMAGE...`);
+      console.log(`Generating QR Code as IMAGE...`);
       console.log(`   Panjang QR data: ${qrData.length} karakter`);
       console.log(`   Mode: Raster Graphics (tidak ada batasan karakter)`);
 
@@ -565,7 +565,7 @@ async function printQRAsImage(qrData, text = "") {
         },
         (err, buffer) => {
           if (err) {
-            console.error("❌ Error generating QR image:", err.message);
+            console.error("[GAGAL] Error generating QR image:", err.message);
             reject(err);
             return;
           }
@@ -593,7 +593,7 @@ async function printQRAsImage(qrData, text = "") {
           // Saat ini kita fallback ke native QR dengan truncation + warning
 
           console.log(
-            "⚠️  Image printing memerlukan bitmap conversion yang kompleks"
+            "PERINGATAN: Image printing memerlukan bitmap conversion yang kompleks"
           );
           console.log("   Fallback: menggunakan native QR dengan truncate");
 
