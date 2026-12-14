@@ -12,7 +12,8 @@
 
 param(
     [string]$ZipUrl = "https://github.com/loehur/printer_server/releases/download/tts-v1/piper-portable.zip",
-    [switch]$Ulangi   # dipakai internal: unduh ulang sekali kalau hasil ekstrak tidak utuh
+    [switch]$Ulangi,  # dipakai internal: unduh ulang sekali kalau hasil ekstrak tidak utuh
+    [switch]$NumpyLama  # khusus: pasang numpy 2.3.5 saja (CPU lama tanpa SSE4.2), lalu keluar
 )
 
 $ErrorActionPreference = "Stop"
@@ -96,6 +97,10 @@ function Tulis-Diagnosa([string]$pesan, [string]$traceback) {
     $baris += "Waktu        : " + (Get-Date).ToString("s")
     $baris += "Windows      : " + [System.Environment]::OSVersion.VersionString + " (build " + [System.Environment]::OSVersion.Version.Build + ")"
     $baris += "64-bit OS    : " + [System.Environment]::Is64BitOperatingSystem
+    try {
+        $cpu = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
+        $baris += "CPU          : " + $cpu.Name
+    } catch { $baris += "CPU          : tidak terbaca" }
     $baris += "Folder       : " + $piperDir
     $baris += "Python       : " + $portablePy
     $baris += "Python versi : " + ((& cmd /c ('"' + $portablePy + '" -V 2>&1') | Out-String).Trim())
@@ -191,6 +196,48 @@ function Test-PaketUtuh {
     return ($pyd.Length -gt 0)
 }
 
+# NumPy 2.4+ menaikkan baseline CPU ke x86-64-v2 (SSE4.2, SSSE3, SSE4.1, POPCNT).
+# Di PC kasir kelas lama (Core 2, Pentium Dual, Athlon/Phenom awal) wheel numpy 2.5
+# gagal dimuat walau berkas utuh: "DLL initialization routine failed" (kode 1114).
+# OPENBLAS_CORETYPE tidak menolong karena bukan soal deteksi CPU, melainkan instruksi
+# yang memang tidak ada. Solusinya: pakai numpy 2.3.5 (wheel cp314 sama, baseline
+# x86-64 biasa).
+function Pasang-NumpyLama {
+    $url = "https://files.pythonhosted.org/packages/a3/2e/235b4d96619931192c91660805e5e49242389742a7a82c27665021db690c/numpy-2.3.5-cp314-cp314-win_amd64.whl"
+    $tmp = Join-Path $env:TEMP ("numpy-lama-" + (Get-Date).ToString("HHmmss"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $whl = Join-Path $tmp "numpy-2.3.5.whl"
+    $x = Join-Path $tmp "x"
+    try {
+        Write-Host "   mengunduh numpy 2.3.5 (~13 MB) ..." -ForegroundColor DarkGray
+        Invoke-WebRequest -Uri $url -OutFile $whl -UseBasicParsing -TimeoutSec 300
+        if ((Get-Item $whl).Length -lt 10MB) { throw "berkas unduhan tidak utuh" }
+        New-Item -ItemType Directory -Force -Path $x | Out-Null
+        $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+        if (Test-Path $tar) { & $tar -xf $whl -C $x } else { Expand-Archive -Path $whl -DestinationPath $x -Force }
+        $asal = Join-Path $x "numpy"
+        if (-not (Test-Path $asal)) { throw "isi wheel tidak sesuai" }
+        $sp = Join-Path $piperDir "Lib\site-packages"
+        foreach ($nama in @("numpy", "numpy.libs")) {
+            $tujuan = Join-Path $sp $nama
+            if (Test-Path $tujuan) { Remove-Item $tujuan -Recurse -Force -ErrorAction SilentlyContinue }
+            $sumber = Join-Path $x $nama
+            if (Test-Path $sumber) { Copy-Item $sumber $tujuan -Recurse -Force }
+        }
+        # dist-info versi baru (yang lama dibuang supaya tidak dobel catatan versi)
+        Get-ChildItem $sp -Filter "numpy-*.dist-info" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $x "numpy-2.3.5.dist-info") (Join-Path $sp "numpy-2.3.5.dist-info") -Recurse -Force
+        Salin-DllKeNumpy
+        $coba = Jalankan-Py "import piper_tts; import numpy; print('numpy', numpy.__version__)"
+        return ($coba.kode -eq 0)
+    } catch {
+        Write-Host "   numpy lama gagal dipasang: $($_.Exception.Message)" -ForegroundColor Yellow
+        return $false
+    } finally {
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Perbaiki mesin suara yang komponennya ada tetapi gagal diimpor.
 # Urutan: salin DLL runtime -> pakai runtime Windows -> coba OPENBLAS_CORETYPE.
 # Mengembalikan $true bila akhirnya bisa diimpor.
@@ -235,8 +282,22 @@ function Perbaiki-Tts {
         }
     }
     $env:OPENBLAS_CORETYPE = $null
+
+    # Bukan soal coretype: kemungkinan CPU lama tanpa SSE4.2. Pakai numpy 2.3.5.
+    Write-Host "   mencoba numpy 2.3.5 (untuk CPU tanpa SSE4.2) ..." -ForegroundColor Yellow
+    if (Pasang-NumpyLama) {
+        Write-Host "   berhasil dengan numpy 2.3.5" -ForegroundColor Green
+        return $true
+    }
+
     $script:imporTerakhir = $impor
     return $false
+}
+
+if ($NumpyLama) {
+    if (Pasang-NumpyLama) { Write-Host "OK: numpy lama terpasang" -ForegroundColor Green; exit 0 }
+    Write-Host "GAGAL memasang numpy lama" -ForegroundColor Yellow
+    exit 1
 }
 
 if (Test-Ready) {
