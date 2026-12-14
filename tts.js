@@ -201,9 +201,13 @@ function moduleOk() {
   if (cekModulCache.ok !== null && sekarang - cekModulCache.at < 30000) {
     return cekModulCache.ok;
   }
+  // Penting: pakai env yang sama dengan sintesis. Di PC yang butuh
+  // OPENBLAS_CORETYPE, impor tanpa env akan gagal dan mesin suara dianggap
+  // tidak siap walau pemasangannya sudah berhasil.
   const r = spawnSync(PORTABLE_PY, ["-c", "import piper_tts"], {
     timeout: 20000,
     windowsHide: true,
+    env: envPy(),
   });
   cekModulCache = { at: sekarang, ok: r.status === 0 };
   return cekModulCache.ok;
@@ -285,6 +289,7 @@ function moduleDiagnosa() {
     timeout: 25000,
     windowsHide: true,
     encoding: "utf8",
+    env: envPy(),
   });
   const galat = String(r.stderr || "").trim().split(/\r?\n/).filter(Boolean).pop() || null;
   let jumlah = 0;
@@ -351,10 +356,19 @@ function ensureReady() {
     return Promise.resolve(true);
   }
   if (setupState.state === "running") return Promise.resolve(false);
-  // Folder ada tetapi tidak bisa dipakai (modul hilang / model tidak ada):
-  // pindahkan dulu, kalau tidak setup akan menimpa di atas sisa yang rusak.
-  if (fs.existsSync(path.join(ROOT, "piper"))) {
-    singkirkanPiperRusak();
+  // Folder ada tetapi tidak bisa dipakai. Jangan buru-buru dihapus: kalau python dan
+  // modelnya ada, penyebabnya biasanya hal lain (runtime DLL / deteksi CPU) dan setup
+  // masih bisa memperbaikinya tanpa mengunduh 134 MB lagi. Hapus hanya kalau komponen
+  // intinya memang tidak ada.
+  const dirPiper = path.join(ROOT, "piper");
+  if (fs.existsSync(dirPiper)) {
+    const adaPython = fs.existsSync(path.join(dirPiper, "python.exe"));
+    const adaModel = fs.existsSync(PIPER_MODEL);
+    if (!adaPython || !adaModel) {
+      singkirkanPiperRusak();
+    } else {
+      console.log("ℹ️  Folder piper ada tetapi impor gagal — mencoba perbaikan tanpa unduh ulang.");
+    }
   }
   if (!fs.existsSync(SETUP_SCRIPT)) {
     setupState.state = "failed";
