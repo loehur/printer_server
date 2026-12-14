@@ -129,6 +129,36 @@ function Tulis-Diagnosa([string]$pesan, [string]$traceback) {
     $baris += "   import numpy      : kode " + $ujiNumpy.kode + " | " + ($ujiNumpy.teks -split "`r?`n" | Select-Object -Last 1)
     $ujiOrt = Jalankan-Py "import onnxruntime; print('ort', onnxruntime.__version__)"
     $baris += "   import onnxruntime: kode " + $ujiOrt.kode + " | " + ($ujiOrt.teks -split "`r?`n" | Select-Object -Last 1)
+
+    # Antivirus bawaan (Defender) yang meminta restart bisa berarti Memory Integrity /
+    # Core Isolation ikut aktif, atau berkas piper dikarantina. Dua-duanya bisa
+    # membuat DLL numpy gagal diinisialisasi.
+    $baris += ""
+    $baris += "-- antivirus & keamanan Windows --"
+    try {
+        $fav = Get-MpComputerStatus -ErrorAction Stop
+        $baris += "   Defender      : antivirus=" + $fav.AntivirusEnabled + " realtime=" + $fav.RealTimeProtectionEnabled + " tamper=" + $fav.IsTamperProtected + " platform=" + $fav.AMProductVersion + " engine=" + $fav.AMEngineVersion
+        $baris += "   Signature     : " + $fav.AntivirusSignatureLastUpdated
+    } catch { $baris += "   Defender      : tidak bisa dibaca (" + $_.Exception.Message + ")" }
+    try {
+        $pref = Get-MpPreference -ErrorAction Stop
+        $kec = @($pref.ExclusionPath) + @($pref.ExclusionProcess)
+        $baris += "   Pengecualian  : " + (($kec | Where-Object { $_ }) -join " | ")
+    } catch { }
+    try {
+        $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
+        $baris += "   VBS           : status=" + $dg.VirtualizationBasedSecurityStatus + " layanan=" + (@($dg.SecurityServicesRunning) -join ",") + " (2 = HVCI/Memory Integrity)"
+        $baris += "   CodeIntegrity : " + $dg.CodeIntegrityPolicyEnforcementStatus
+    } catch { $baris += "   DeviceGuard   : tidak bisa dibaca (" + $_.Exception.Message + ")" }
+    try {
+        $t = @(Get-MpThreatDetection -ErrorAction Stop | Sort-Object InitialDetectionTime -Descending | Select-Object -First 5)
+        if ($t.Count -gt 0) {
+            foreach ($x in $t) { $baris += "   Deteksi       : " + $x.InitialDetectionTime + " | " + (@($x.Resources) -join "; ") }
+        } else { $baris += "   Deteksi       : tidak ada" }
+    } catch { $baris += "   Deteksi       : tidak bisa dibaca (" + $_.Exception.Message + ")" }
+    $rebootCBS = Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"
+    $rebootWU = Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"
+    $baris += "   Menunggu restart: CBS=" + $rebootCBS + " WindowsUpdate=" + $rebootWU
     $baris | Set-Content -Path $berkas -Encoding UTF8
     return $berkas
 }
