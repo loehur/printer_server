@@ -35,7 +35,7 @@ const { PORT_NAME, LINE_WIDTH, PRINT_TIMEOUT, LINE_SPACING, MAX_QR_LENGTH, QR_SI
 const modeCetak = rawqueue.pilihMode(config);
 if (modeCetak === "queue") {
   const st = rawqueue.status();
-  console.log(`Cetak lewat queue Windows '${st.queue}' (mode RAW) - ${st.alasan}`);
+  console.log(`Cetak ${rawqueue.ringkas(config)} - ${st.alasan}`);
 } else {
   const st = rawqueue.status();
   console.log(`Cetak lewat ${PORT_NAME} (COM) - ${st.alasan}`);
@@ -197,13 +197,11 @@ function print(text, margin_top = 0, feed_lines = 0) {
         }
       );
 
-      // Copy file ke COM port menggunakan CMD (copy /b lebih reliable untuk binary)
-      const command = rawqueue.perintahCetak(tempFile, config);
-
+      // Kirim ke printer (COM copy /b, atau queue RAW via printraw.exe / worker PowerShell)
       console.log(`Mencetak ${text.split("\n").length} baris...`);
-      console.log(`   Menjalankan: ${command}`);
+      console.log(`   Jalur cetak: ${rawqueue.ringkas(config)}`);
 
-      execWithTimeout(command, PRINT_TIMEOUT)
+      rawqueue.kirim(tempFile, config, PRINT_TIMEOUT)
         .then(() => {
           // Hapus temp file
           try {
@@ -299,13 +297,11 @@ async function printQRCode(data) {
       const tempFile = path.join(__dirname, "temp_qr.bin");
       fs.writeFileSync(tempFile, qrCommands, { encoding: "binary" });
 
-      // Copy file ke COM port
-      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`   Menjalankan ESC/POS QR Code command...`);
       console.log(`   Timeout: ${PRINT_TIMEOUT / 1000} detik`);
 
-      execWithTimeout(command, PRINT_TIMEOUT)
+      rawqueue.kirim(tempFile, config, PRINT_TIMEOUT)
         .then(() => {
           // Hapus temp file
           try {
@@ -413,14 +409,12 @@ async function printQRWithText(
       const tempFile = path.join(__dirname, "temp_qr.bin");
       fs.writeFileSync(tempFile, commands, { encoding: "binary" });
 
-      // Copy ke COM port
-      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`   QR: ${qrData.substring(0, 30)}...`);
       if (text) console.log(`   Text: ${text.substring(0, 50)}...`);
       console.log(`   Timeout: ${PRINT_TIMEOUT / 1000} detik`);
 
-      execWithTimeout(command, PRINT_TIMEOUT)
+      rawqueue.kirim(tempFile, config, PRINT_TIMEOUT)
         .then(() => {
           // Hapus temp file
           try {
@@ -504,13 +498,11 @@ async function testQRCapability() {
       const tempFile = path.join(__dirname, "temp_test_qr.bin");
       fs.writeFileSync(tempFile, testCommands, { encoding: "binary" });
 
-      // Copy ke COM port
-      const command = rawqueue.perintahCetak(tempFile, config);
 
       console.log(`   Test data: "${testData}"`);
       console.log(`   Mengirim test QR ke ${PORT_NAME}...`);
 
-      execWithTimeout(command, PRINT_TIMEOUT)
+      rawqueue.kirim(tempFile, config, PRINT_TIMEOUT)
         .then(() => {
           // Hapus temp file
           try {
