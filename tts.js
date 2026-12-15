@@ -23,6 +23,7 @@
  */
 
 const { spawn, spawnSync } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -50,6 +51,16 @@ function pythonForDsp() {
 }
 const TMP_DIR = path.join(os.tmpdir(), "printer-server-tts");
 const DSP_SCRIPT = path.join(ROOT, "tts_dsp.py");
+
+// Proses Piper yang tetap hidup: model dimuat sekali (bukan tiap kalimat).
+const WORKER_SCRIPT = path.join(ROOT, "piper_worker.py");
+const WORKER_ON = String(process.env.TTS_WORKER || "1") !== "0" && fs.existsSync(WORKER_SCRIPT);
+
+// Cache kalimat: WAV final (sesudah DSP) disimpan per teks. Teks yang sama
+// (mis. nominal & metode yang berulang) langsung diputar tanpa sintesis.
+const CACHE_DIR = process.env.TTS_CACHE_DIR || path.join(ROOT, "tts-cache");
+const CACHE_ON = String(process.env.TTS_CACHE || "1") !== "0";
+const CACHE_MAX = Number(process.env.TTS_CACHE_MAX || 500);
 
 // 1.0 = kecepatan normal; 1.20 = pelan-natural (varian X2, disukai user).
 const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 1.2);
@@ -332,6 +343,7 @@ function diagnosaPiper() {
 // Pindahkan folder piper yang rusak (bukan dihapus) supaya bisa diperiksa,
 // lalu biarkan setup-tts.ps1 memasang ulang.
 function singkirkanPiperRusak() {
+  matikanWorker();
   const dir = path.join(ROOT, "piper");
   if (!fs.existsSync(dir)) return null;
   const tujuan = path.join(ROOT, `piper.rusak-${Date.now()}`);
@@ -428,6 +440,7 @@ function ensureReady() {
  * setup-tts.ps1. Dipakai endpoint POST /tts/repair saat mesin suara rusak.
  */
 async function repair() {
+  matikanWorker();
   singkirkanPiperRusak();
   invalidasiCekModul();
   setupState.state = "idle";
@@ -479,6 +492,167 @@ function synthesize(teks, file) {
     p.stdin.end();
   });
 }
+
+// ---------- Proses Piper tetap hidup ----------
+let worker = null;
+let workerSiap = null;      // Promise yang selesai saat worker mencetak {"ready":true}
+let workerPending = null;   // {resolve, reject} untuk satu permintaan yang sedang jalan
+let workerOffSampai = 0;    // jeda sebelum mencoba lagi setelah worker gagal
+
+function matikanWorker() {
+  const w = worker;
+  worker = null;
+  workerSiap = null;
+  if (workerPending) {
+    const p = workerPending;
+    workerPending = null;
+    p.reject(new Error("worker piper dihentikan"));
+  }
+  if (w) { try { w.kill(); } catch (_) {} }
+}
+
+function mulaiWorker() {
+  if (workerSiap && worker && !worker.killed) return workerSiap;
+  workerSiap = new Promise((resolve, reject) => {
+    const w = spawn(piperCmd()[0], [WORKER_SCRIPT, PIPER_MODEL], {
+      windowsHide: true,
+      env: envPy(),
+    });
+    worker = w;
+    let buf = "";
+    let siap = false;
+    let stderr = "";
+    const tolak = (err) => {
+      if (worker === w) { worker = null; workerSiap = null; }
+      if (!siap) { siap = true; reject(err); }
+      if (workerPending) {
+        const p = workerPending;
+        workerPending = null;
+        p.reject(err);
+      }
+    };
+    w.stderr.on("data", (d) => { stderr += d.toString(); });
+    w.stdout.on("data", (d) => {
+      buf += d.toString();
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        let msg;
+        try { msg = JSON.parse(line); } catch (_) { continue; }
+        if (msg.error && !siap) { tolak(new Error(msg.error)); return; }
+        if (msg.ready && !siap) { siap = true; resolve(w); return; }
+        if (!msg.ready && workerPending) {
+          const p = workerPending;
+          workerPending = null;
+          if (msg.ok) p.resolve(msg);
+          else p.reject(new Error(msg.error || "piper gagal"));
+        }
+      }
+    });
+    w.on("error", (err) => tolak(new Error(`worker piper tidak bisa dijalankan: ${err.message}`)));
+    w.on("exit", (code) => {
+      if (!siap || worker === w) {
+        tolak(new Error(`worker piper berhenti (exit ${code}) ${stderr.trim().slice(-200)}`));
+      }
+    });
+  });
+  return workerSiap;
+}
+
+async function synthesizeWorker(teks, file) {
+  const w = await mulaiWorker();
+  await new Promise((resolve, reject) => {
+    const req = {};
+    const timer = setTimeout(() => {
+      if (workerPending === req) {
+        workerPending = null;
+        reject(new Error("piper timeout 30 detik"));
+        matikanWorker();
+      }
+    }, 30000);
+    req.resolve = (msg) => { clearTimeout(timer); resolve(msg); };
+    req.reject = (err) => { clearTimeout(timer); reject(err); };
+    workerPending = req;
+    try {
+      w.stdin.write(JSON.stringify({
+        text: teks,
+        out: file,
+        length_scale: PIPER_LENGTH_SCALE,
+        noise_scale: NOISE_SCALE,
+        noise_w_scale: NOISE_W,
+      }) + "\n");
+    } catch (e) {
+      clearTimeout(timer);
+      workerPending = null;
+      reject(e);
+    }
+  });
+  if (!(fs.existsSync(file) && fs.statSync(file).size > 44)) {
+    throw new Error("piper tidak menghasilkan audio");
+  }
+}
+
+// Pakai worker bila bisa; kalau worker bermasalah, jatuh ke spawn per kalimat.
+async function synthesizeCerdas(teks, file) {
+  if (WORKER_ON && Date.now() >= workerOffSampai) {
+    try {
+      await synthesizeWorker(teks, file);
+      return "worker";
+    } catch (e) {
+      matikanWorker();
+      workerOffSampai = Date.now() + 60000;
+      console.log("PERINGATAN: worker piper gagal (" + e.message + "), pakai cara lama 60 detik.");
+    }
+  }
+  await synthesize(teks, file);
+  return "spawn";
+}
+
+// ---------- Cache kalimat ----------
+function kunciCache(teks) {
+  const bahan = JSON.stringify([teks, STYLE, PITCH, LENGTH_SCALE, NOISE_SCALE, NOISE_W, SMOOTH_HZ, INTRO, INTRO_GAIN]);
+  return crypto.createHash("sha1").update(bahan).digest("hex");
+}
+
+function ambilCache(teks) {
+  if (!CACHE_ON) return null;
+  const f = path.join(CACHE_DIR, kunciCache(teks) + ".wav");
+  try {
+    if (fs.statSync(f).size > 44) return f;
+  } catch (_) {}
+  return null;
+}
+
+function simpanCache(teks, shaped) {
+  if (!CACHE_ON) return;
+  try {
+    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    const f = path.join(CACHE_DIR, kunciCache(teks) + ".wav");
+    if (!fs.existsSync(f)) fs.copyFileSync(shaped, f);
+    rapikanCache();
+  } catch (_) {}
+}
+
+function rapikanCache() {
+  try {
+    const nama = fs.readdirSync(CACHE_DIR).filter((n) => n.endsWith(".wav"));
+    if (nama.length <= CACHE_MAX) return;
+    const info = nama.map((n) => {
+      const f = path.join(CACHE_DIR, n);
+      let m = 0;
+      try { m = fs.statSync(f).mtimeMs; } catch (_) {}
+      return { f, m };
+    });
+    info.sort((a, b) => a.m - b.m);
+    for (const x of info.slice(0, info.length - CACHE_MAX)) {
+      try { fs.unlinkSync(x.f); } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+process.on("exit", () => { try { if (worker) worker.kill(); } catch (_) {} });
 
 /** Olah WAV: pitch + EQ (+ efek robot) lewat tts_dsp.py. */
 function shape(src, dst) {
@@ -543,22 +717,43 @@ async function doSpeak(teks) {
   const bersih = sanitize(teks);
   if (!bersih) throw new Error("Teks kosong");
 
+  // Kalimat yang teksnya sama persis (nominal + metode berulang) -> putar
+  // WAV cache, tanpa sintesis/DSP sama sekali.
+  const mulai = Date.now();
+  const dariCache = ambilCache(bersih);
+  if (dariCache) {
+    await play(dariCache);
+    lastResult = {
+      text: bersih,
+      file: dariCache,
+      style: STYLE,
+      cached: true,
+      synth_ms: 0,
+      dsp_ms: 0,
+      total_ms: Date.now() - mulai,
+      at: new Date().toISOString(),
+    };
+    return lastResult;
+  }
+
   ensureTmp();
   const stamp = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
   const file = path.join(TMP_DIR, `tts-${stamp}.wav`);
   const shaped = path.join(TMP_DIR, `tts-${stamp}-${STYLE}.wav`);
-  const mulai = Date.now();
 
   try {
-    await synthesize(bersih, file);
+    const cara = await synthesizeCerdas(bersih, file);
     const selesaiSynth = Date.now();
     await shape(file, shaped);
     const selesaiDsp = Date.now();
+    simpanCache(bersih, shaped);
     await play(shaped);
     lastResult = {
       text: bersih,
       file: shaped,
       style: STYLE,
+      cached: false,
+      cara,
       synth_ms: selesaiSynth - mulai,
       dsp_ms: selesaiDsp - selesaiSynth,
       total_ms: Date.now() - mulai,
@@ -609,6 +804,11 @@ function status() {
     duck_up_ms: DUCK_UP_MS,
     duck_pre_ms: DUCK_PRE_MS,
     label: LABEL,
+    worker: WORKER_ON,
+    worker_aktif: !!(worker && !worker.killed),
+    cache: CACHE_ON,
+    cache_dir: CACHE_DIR,
+    cache_max: CACHE_MAX,
     last: lastResult,
   };
 }

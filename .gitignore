@@ -12,3 +12,6 @@ piper/
 
 # Penanda hash package-lock untuk START.bat
 .npm-lock-hash
+
+# Cache WAV kalimat TTS (dibuat otomatis saat jalan, tidak di-track)
+tts-cache/
