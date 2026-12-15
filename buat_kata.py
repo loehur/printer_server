@@ -68,7 +68,8 @@ POTONGAN = {
     "triliun": "triliun",
 }
 
-LENGTH = 1.32
+# 1.21: tempo dipercepat sedikit (disamakan dengan tempo contoh GadisNeural yang disukai)
+LENGTH = 1.21
 NOISE = 0.4
 NOISE_W = 0.55
 PITCH = 1.1

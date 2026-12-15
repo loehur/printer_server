@@ -619,8 +619,16 @@ async function synthesizeCerdas(teks, file) {
 }
 
 // ---------- Cache kalimat ----------
+function sidikKata() {
+  try {
+    const a = fs.statSync(path.join(KATA_DIR, "terima.wav"));
+    const b = fs.statSync(path.join(KATA_DIR, "bca.wav"));
+    return `${a.size}-${Math.round(a.mtimeMs)}-${b.size}-${Math.round(b.mtimeMs)}`;
+  } catch (_) { return "-"; }
+}
+
 function kunciCache(teks) {
-  const bahan = JSON.stringify([teks, MODE, KATA_JEDA_MS, KATA_INTRO, STYLE, PITCH, LENGTH_SCALE, NOISE_SCALE, NOISE_W, SMOOTH_HZ, INTRO, INTRO_GAIN]);
+  const bahan = JSON.stringify([teks, MODE, KATA_JEDA_MS, KATA_INTRO, sidikKata(), STYLE, PITCH, LENGTH_SCALE, NOISE_SCALE, NOISE_W, SMOOTH_HZ, INTRO, INTRO_GAIN]);
   return crypto.createHash("sha1").update(bahan).digest("hex");
 }
 
