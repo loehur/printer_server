@@ -74,7 +74,7 @@ const KATA_INTRO = String(process.env.TTS_KATA_INTRO || "1") !== "0";
 const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 1.2);
 // Gaya suara: ceria (pitch naik & EQ), atau varian robot.
 const STYLE = String(process.env.TTS_STYLE || "ceria").trim();
-const PITCH = Number(process.env.TTS_PITCH || 1.1);
+const PITCH = Number(process.env.TTS_PITCH || 1.17);
 // Noise generator Piper diturunkan supaya suara tidak "gemetar" (0.667/0.8 = bawaan).
 const NOISE_SCALE = Number(process.env.TTS_NOISE_SCALE || 0.4);
 const NOISE_W = Number(process.env.TTS_NOISE_W || 0.55);
