@@ -81,10 +81,11 @@ const PLAY_SCRIPT = path.join(ROOT, "tts_play.ps1");
 const PIPER_LENGTH_SCALE = LENGTH_SCALE * PITCH;
 // Cara ucap nama metode (model tidak selalu benar membaca singkatan).
 const LABEL = {
-  // Fonetis, sama dengan yang dipakai APK: "QRIS" dibaca mesin suara sebagai huruf
-  // Inggris (ku-er-i-es) dan "Be" sebagai kata Inggris (bi).
+  // "QRIS" dibaca mesin suara sebagai huruf Inggris (ku-er-i-es), kasir menyebut "Kris".
+  // "BCA" ditulis sebagai huruf terpisah "B C A": espeak (Piper) membacanya
+  // "be ce a" (vokal e jelas), sedangkan "Beh" membuat bunyi "beh" (ada h).
   qris: process.env.TTS_SAY_QRIS || "Kris",
-  bca: process.env.TTS_SAY_BCA || "Beh Ce A",
+  bca: process.env.TTS_SAY_BCA || "B C A",
   tunai: "tunai",
   cash: "tunai",
   transfer: "transfer",
