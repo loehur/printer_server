@@ -62,6 +62,14 @@ const CACHE_DIR = process.env.TTS_CACHE_DIR || path.join(ROOT, "tts-cache");
 const CACHE_ON = String(process.env.TTS_CACHE || "1") !== "0";
 const CACHE_MAX = Number(process.env.TTS_CACHE_MAX || 500);
 
+// Mode "kata": kalimat disusun dari bank potongan WAV (tts-kata/) - tanpa Python/
+// Piper sama sekali saat jalan. Suara per kata jelas, jeda 40 ms, super cepat.
+// TTS_MODE=piper memaksa cara lama (Piper penuh per kalimat).
+const MODE = String(process.env.TTS_MODE || "kata").trim().toLowerCase();
+const KATA_DIR = path.join(ROOT, "tts-kata");
+const KATA_JEDA_MS = Number(process.env.TTS_KATA_JEDA_MS || 40);
+const KATA_INTRO = String(process.env.TTS_KATA_INTRO || "1") !== "0";
+
 // 1.0 = kecepatan normal; 1.20 = pelan-natural (varian X2, disukai user).
 const LENGTH_SCALE = Number(process.env.TTS_LENGTH_SCALE || 1.2);
 // Gaya suara: ceria (pitch naik & EQ), atau varian robot.
@@ -612,7 +620,7 @@ async function synthesizeCerdas(teks, file) {
 
 // ---------- Cache kalimat ----------
 function kunciCache(teks) {
-  const bahan = JSON.stringify([teks, STYLE, PITCH, LENGTH_SCALE, NOISE_SCALE, NOISE_W, SMOOTH_HZ, INTRO, INTRO_GAIN]);
+  const bahan = JSON.stringify([teks, MODE, KATA_JEDA_MS, KATA_INTRO, STYLE, PITCH, LENGTH_SCALE, NOISE_SCALE, NOISE_W, SMOOTH_HZ, INTRO, INTRO_GAIN]);
   return crypto.createHash("sha1").update(bahan).digest("hex");
 }
 
@@ -650,6 +658,97 @@ function rapikanCache() {
       try { fs.unlinkSync(x.f); } catch (_) {}
     }
   } catch (_) {}
+}
+
+// ---------- Mode kata: bank potongan WAV (tts-kata/) ----------
+function kataSiap() {
+  try {
+    return fs.existsSync(path.join(KATA_DIR, "terima.wav")) &&
+      fs.existsSync(path.join(KATA_DIR, "bca.wav")) &&
+      (!KATA_INTRO || fs.existsSync(path.join(KATA_DIR, "_intro.wav")));
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Baca WAV PCM 16-bit mono -> { sr, data }. Null kalau format tidak didukung. */
+function bacaWavPcm(file) {
+  let b;
+  try { b = fs.readFileSync(file); } catch (_) { return null; }
+  if (b.length < 44 || b.toString("ascii", 0, 4) !== "RIFF" || b.toString("ascii", 8, 12) !== "WAVE") return null;
+  let pos = 12;
+  let fmt = null;
+  let data = null;
+  while (pos + 8 <= b.length) {
+    const id = b.toString("ascii", pos, pos + 4);
+    const size = b.readUInt32LE(pos + 4);
+    if (id === "fmt " && pos + 24 <= b.length) {
+      fmt = {
+        audio: b.readUInt16LE(pos + 8),
+        ch: b.readUInt16LE(pos + 10),
+        sr: b.readUInt32LE(pos + 12),
+        bits: b.readUInt16LE(pos + 22),
+      };
+    } else if (id === "data") {
+      data = b.subarray(pos + 8, Math.min(b.length, pos + 8 + size));
+    }
+    pos += 8 + size + (size % 2);
+  }
+  if (!fmt || !data || fmt.audio !== 1 || fmt.ch !== 1 || fmt.bits !== 16) return null;
+  return { sr: fmt.sr, data };
+}
+
+/** "Terima B C A seratus ribu rupiah." -> ["terima","bca","seratus","ribu","rupiah"] */
+function tokenKata(teks) {
+  let t = String(teks || "").toLowerCase().replace(/\bb\s+c\s+a\b/g, " bca ");
+  t = t.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  return t ? t.split(" ") : [];
+}
+
+/** Susun kalimat dari potongan. Null kalau ada kata yang tidak ada bank-nya. */
+function susunKata(teks, tujuan) {
+  const token = tokenKata(teks);
+  if (!token.length) return null;
+  const pieces = [];
+  let sr = 0;
+  for (const tk of token) {
+    if (!/^[a-z]+$/.test(tk)) return null; // angka mentah: jangan diterka
+    const w = bacaWavPcm(path.join(KATA_DIR, tk + ".wav"));
+    if (!w) return null;
+    if (!sr) sr = w.sr;
+    if (w.sr !== sr) return null;
+    pieces.push(w.data);
+  }
+  let intro = null;
+  if (KATA_INTRO) {
+    intro = bacaWavPcm(path.join(KATA_DIR, "_intro.wav"));
+    if (!intro || intro.sr !== sr) return null;
+  }
+  const jeda = (ms) => Buffer.alloc(Math.max(1, Math.round((sr * ms) / 1000)) * 2);
+  const bagian = [];
+  if (intro) { bagian.push(intro.data); bagian.push(jeda(60)); }
+  pieces.forEach((d, i) => {
+    if (i) bagian.push(jeda(KATA_JEDA_MS));
+    bagian.push(d);
+  });
+  const pcm = Buffer.concat(bagian);
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8);
+  h.write("fmt ", 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(sr, 24); h.writeUInt32LE(sr * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  fs.writeFileSync(tujuan, Buffer.concat([h, pcm]));
+  return { sr, potongan: pieces.length, durasi_ms: Math.round(pcm.length / 2 / sr * 1000) };
+}
+
+function modeUcap() {
+  if (MODE !== "piper" && kataSiap()) return "kata";
+  if (piperReady()) return "piper";
+  return null;
+}
+
+function siapUcap() {
+  return !!modeUcap();
 }
 
 process.on("exit", () => { try { if (worker) worker.kill(); } catch (_) {} });
@@ -708,14 +807,13 @@ function play(file) {
 }
 
 async function doSpeak(teks) {
-  if (!piperReady()) {
-    throw new Error(
-      "Mesin TTS belum siap: jalankan setup-tts.ps1 (atau biarkan server memasangnya otomatis)"
-    );
-  }
-
   const bersih = sanitize(teks);
   if (!bersih) throw new Error("Teks kosong");
+  if (!siapUcap()) {
+    throw new Error(
+      "Mesin TTS belum siap: bank kata (tts-kata) tidak ada dan Piper belum terpasang"
+    );
+  }
 
   // Kalimat yang teksnya sama persis (nominal + metode berulang) -> putar
   // WAV cache, tanpa sintesis/DSP sama sekali.
@@ -740,6 +838,37 @@ async function doSpeak(teks) {
   const stamp = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
   const file = path.join(TMP_DIR, `tts-${stamp}.wav`);
   const shaped = path.join(TMP_DIR, `tts-${stamp}-${STYLE}.wav`);
+
+  // Mode kata: susun dari potongan WAV. Tidak ada Python/Piper yang dijalankan.
+  if (MODE !== "piper" && kataSiap()) {
+    const fileKata = path.join(TMP_DIR, `tts-kata-${stamp}.wav`);
+    const hasilKata = susunKata(bersih, fileKata);
+    if (hasilKata) {
+      try {
+        simpanCache(bersih, fileKata);
+        await play(fileKata);
+        lastResult = {
+          text: bersih,
+          file: fileKata,
+          style: "kata",
+          cached: false,
+          cara: "kata",
+          potongan: hasilKata.potongan,
+          synth_ms: 0,
+          dsp_ms: 0,
+          total_ms: Date.now() - mulai,
+          at: new Date().toISOString(),
+        };
+        return lastResult;
+      } finally {
+        try { if (fs.existsSync(fileKata)) fs.unlinkSync(fileKata); } catch (_) {}
+      }
+    }
+    // Ada kata di luar bank: kalau Piper tidak ada, gagal dengan jelas.
+    if (!piperReady()) {
+      throw new Error("Kata tidak ada di bank tts-kata dan Piper belum terpasang: " + bersih.slice(0, 80));
+    }
+  }
 
   try {
     const cara = await synthesizeCerdas(bersih, file);
@@ -779,10 +908,16 @@ function speakPayment(data) {
 
 function status() {
   return {
-    ok: piperReady(),
+    ok: siapUcap(),
+    mode: modeUcap(),
+    kata_siap: kataSiap(),
+    kata_dir: KATA_DIR,
+    kata_jeda_ms: KATA_JEDA_MS,
+    kata_intro: KATA_INTRO,
+    mode_set: MODE,
     // Kalau mesin sudah ada, laporkan "ready" walau bootstrap tidak pernah dipanggil.
     setup: piperReady() ? { ...setupState, state: "ready" } : setupState,
-    engine: "piper",
+    engine: modeUcap() === "kata" ? "kata" : "piper",
     model: "id_ID-news_tts-medium",
     piper: piperPortable() ? PORTABLE_PY : PIPER_EXE,
     portable: piperPortable(),
@@ -820,6 +955,9 @@ module.exports = {
   angkaKeKata,
   rupiah,
   status,
+  modeUcap,
+  siapUcap,
+  kataSiap,
   ensureReady,
   piperReady,
   piperReadyFresh,

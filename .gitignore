@@ -15,3 +15,7 @@ piper/
 
 # Cache WAV kalimat TTS (dibuat otomatis saat jalan, tidak di-track)
 tts-cache/
+
+# Cache bytecode Python
+__pycache__/
+*.pyc

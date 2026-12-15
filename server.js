@@ -305,7 +305,7 @@ app.get("/tts/test", async (req, res) => {
 
 // POST /tts/say  { text }  -> ucapkan teks bebas
 app.post("/tts/say", async (req, res) => {
-  if (!tts.piperReady()) {
+  if (!tts.siapUcap()) {
     return res.status(503).json({
       ok: false,
       error: "Mesin TTS belum siap (sedang dipasang otomatis). Coba lagi beberapa menit.",
@@ -335,7 +335,7 @@ app.post("/tts/say", async (req, res) => {
 
 // POST /tts/payment  { total, metode, kembalian, nama, cabang }  -> notifikasi kasir
 app.post("/tts/payment", async (req, res) => {
-  if (!tts.piperReady()) {
+  if (!tts.siapUcap()) {
     return res.status(503).json({
       ok: false,
       error: "Mesin TTS belum siap (sedang dipasang otomatis). Coba lagi beberapa menit.",
@@ -441,11 +441,13 @@ Printer Ready!
   // Status TTS ditampilkan sesudah banner, tanpa memasang/mengunduh apa pun.
   // Pencetakan tetap langsung siap walau mesin suara belum ada atau rusak.
   setImmediate(() => {
-    let siap = false;
-    try { siap = tts.piperReady(); } catch (e) { siap = false; }
-    console.log(siap
-      ? "TTS Ready (mesin suara siap dipakai)"
-      : "TTS Belum siap (jalankan PASANG-TTS.bat bila butuh suara)");
+    let mode = null;
+    try { mode = tts.modeUcap(); } catch (e) { mode = null; }
+    console.log(mode === "kata"
+      ? "TTS Ready (mode kata, tanpa Piper)"
+      : mode === "piper"
+        ? "TTS Ready (mesin suara siap dipakai)"
+        : "TTS Belum siap (jalankan PASANG-TTS.bat bila butuh suara)");
   });
 
   // Setup keyboard input listener
@@ -481,7 +483,7 @@ Printer Ready!
       const metode = ttsPrompt ? ttsPrompt.metode : "QRIS";
       ttsPrompt = null;
 
-      if (!tts.piperReady()) {
+      if (!tts.siapUcap()) {
         console.log("\nPERINGATAN: Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
         return;
       }
@@ -502,7 +504,7 @@ Printer Ready!
     const angka = (bagian[1] || "").replace(/[^0-9]/g, "");
     const total = angka ? parseInt(angka, 10) : 125000;
 
-    if (!tts.piperReady()) {
+    if (!tts.siapUcap()) {
       console.log("\nPERINGATAN: Mesin TTS belum siap. Tunggu pemasangan selesai (cek /tts/status).\n");
       return;
     }
